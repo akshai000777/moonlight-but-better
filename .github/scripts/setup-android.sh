@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Installs the Android SDK platform, build-tools and NDK required by this project.
-# Picks the highest available versions when the exact pinned versions are not in the
-# SDK repository, and exports COMPILE_SDK / NDK_VERSION for the Gradle build.
+# Newer SDK platforms are published on the preview channels first, so every install is
+# retried on canary (channel 3) before falling back to the highest stable version.
+# Exports COMPILE_SDK / NDK_VERSION for the Gradle build.
 set -euo pipefail
 
 SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
@@ -24,46 +25,79 @@ echo "SDK dir: $SDK"
 
 "$SDKMGR" --version || true
 yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+yes | "$SDKMGR" --channel=3 --licenses > /dev/null 2>&1 || true
 
 "$SDKMGR" --list > /tmp/sdk-packages.txt 2>&1 || true
 
-echo "=== installed packages ==="
-grep -E '^\s+(platforms;android-|ndk;|build-tools;|cmake;)' /tmp/sdk-packages.txt | awk '{print $1}' | sort -u || true
-echo "=== available platforms ==="
-PLATFORMS="$(grep -Eo 'platforms;android-[0-9]+' /tmp/sdk-packages.txt | sed 's/.*android-//' | sort -n -u || true)"
-echo "$PLATFORMS"
-echo "=== available ndk ==="
-NDKS="$(grep -Eo 'ndk;[0-9]+\.[0-9]+\.[0-9]+' /tmp/sdk-packages.txt | sed 's/ndk;//' | sort -V -u || true)"
-echo "$NDKS"
-echo "=== available build-tools ==="
-BUILD_TOOLS="$(grep -Eo 'build-tools;[0-9]+\.[0-9]+\.[0-9]+' /tmp/sdk-packages.txt | sed 's/build-tools;//' | sort -V -u || true)"
-echo "$BUILD_TOOLS"
+list_installed() { "$SDKMGR" --list_installed 2>/dev/null | awk '{print $1}'; }
 
-pick_preferred() {
-  local preferred="$1" candidates="$2" chosen=""
-  if [ -n "$preferred" ] && echo "$candidates" | grep -qx "$preferred"; then
-    chosen="$preferred"
-  elif [ -n "$candidates" ]; then
-    chosen="$(echo "$candidates" | tail -n1)"
+echo "=== available platforms ==="
+grep -Eo 'platforms;android-[0-9]+' /tmp/sdk-packages.txt | sed 's/.*android-//' | sort -n -u | tail -n 8 || true
+echo "=== available ndk ==="
+grep -Eo 'ndk;[0-9]+\.[0-9]+\.[0-9]+' /tmp/sdk-packages.txt | sed 's/ndk;//' | sort -V -u | tail -n 8 || true
+echo "=== available build-tools ==="
+grep -Eo 'build-tools;[0-9]+\.[0-9]+\.[0-9]+' /tmp/sdk-packages.txt | sed 's/build-tools;//' | sort -V -u | tail -n 5 || true
+
+# install_with_channels <package>: try stable, then canary channel
+install_with_channels() {
+  local pkg="$1"
+  if list_installed | grep -qx "$pkg"; then
+    echo "$pkg already installed"
+    return 0
   fi
-  echo "$chosen"
+  if "$SDKMGR" --install "$pkg" > /dev/null 2>&1; then
+    echo "installed $pkg (stable)"
+    return 0
+  fi
+  if "$SDKMGR" --channel=3 --install "$pkg" > /dev/null 2>&1; then
+    echo "installed $pkg (canary channel)"
+    return 0
+  fi
+  echo "could not install $pkg"
+  return 1
 }
 
-COMPILE_SDK="$(pick_preferred 37 "$PLATFORMS")"
-NDK_VERSION="$(pick_preferred 29.0.14206865 "$NDKS")"
-BUILD_TOOLS_VERSION="$(pick_preferred "" "$BUILD_TOOLS")"
+echo "=== preinstalled packages ==="
+list_installed | grep -E '^(platforms|ndk|build-tools|cmake|platform-tools)' | sort -u || true
 
-echo "Selected platform=$COMPILE_SDK ndk=$NDK_VERSION build-tools=$BUILD_TOOLS_VERSION"
+install_with_channels "platform-tools" || true
 
-PACKAGES=("platform-tools")
-[ -n "$COMPILE_SDK" ] && PACKAGES+=("platforms;android-$COMPILE_SDK")
-[ -n "$BUILD_TOOLS_VERSION" ] && PACKAGES+=("build-tools;$BUILD_TOOLS_VERSION")
-[ -n "$NDK_VERSION" ] && PACKAGES+=("ndk;$NDK_VERSION")
+# ---- SDK platform (prefer API 37, else the highest stable one) ----
+COMPILE_SDK=""
+for candidate in 37 38 36 35 34; do
+  if install_with_channels "platforms;android-$candidate"; then
+    COMPILE_SDK="$candidate"
+    break
+  fi
+done
+if [ -z "$COMPILE_SDK" ]; then
+  echo "ERROR: no usable Android SDK platform could be installed" >&2
+  exit 1
+fi
 
-"$SDKMGR" --install "${PACKAGES[@]}"
+# ---- NDK (prefer the pinned 29.0.14206865, else newest available) ----
+NDK_VERSION=""
+NDK_CANDIDATES="$(
+  {
+    echo 29.0.14206865
+    grep -Eo 'ndk;[0-9]+\.[0-9]+\.[0-9]+' /tmp/sdk-packages.txt | sed 's/ndk;//' | sort -Vr
+  } | awk '!seen[$0]++'
+)"
+for candidate in $NDK_CANDIDATES; do
+  if install_with_channels "ndk;$candidate"; then
+    NDK_VERSION="$candidate"
+    break
+  fi
+done
+if [ -z "$NDK_VERSION" ]; then
+  echo "ERROR: no usable Android NDK could be installed" >&2
+  exit 1
+fi
 
 echo "=== installed after setup ==="
-"$SDKMGR" --list_installed || true
+list_installed | grep -E '^(platforms|ndk|build-tools|cmake|platform-tools)' | sort -u || true
+
+echo "Selected platform=$COMPILE_SDK ndk=$NDK_VERSION"
 
 # local.properties keeps Gradle from guessing an SDK location
 echo "sdk.dir=$SDK" > local.properties
@@ -71,6 +105,6 @@ echo "sdk.dir=$SDK" > local.properties
 {
   echo "ANDROID_SDK_ROOT=$SDK"
   echo "ANDROID_HOME=$SDK"
-  [ -n "$COMPILE_SDK" ] && echo "COMPILE_SDK=$COMPILE_SDK"
-  [ -n "$NDK_VERSION" ] && echo "NDK_VERSION=$NDK_VERSION"
+  echo "COMPILE_SDK=$COMPILE_SDK"
+  echo "NDK_VERSION=$NDK_VERSION"
 } >> "${GITHUB_ENV:-/dev/null}"
