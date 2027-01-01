@@ -31,8 +31,15 @@ yes | "$SDKMGR" --channel=3 --licenses > /dev/null 2>&1 || true
 
 list_installed() { "$SDKMGR" --list_installed 2>/dev/null | awk '{print $1}'; }
 
+echo "=== SDK dirs ==="
+echo "platforms: $(ls "$SDK/platforms" 2>/dev/null | tr '\n' ' ')"
+echo "ndk:       $(ls "$SDK/ndk" 2>/dev/null | tr '\n' ' ')"
+echo "build-tools: $(ls "$SDK/build-tools" 2>/dev/null | tr '\n' ' ')"
+echo "=== platform package ids in the repository index ==="
+grep -Eo 'platforms;android-[0-9.]+' /tmp/sdk-packages.txt | sort -u || true
+
 echo "=== available platforms ==="
-grep -Eo 'platforms;android-[0-9]+' /tmp/sdk-packages.txt | sed 's/.*android-//' | sort -n -u | tail -n 8 || true
+grep -Eo 'platforms;android-[0-9.]+' /tmp/sdk-packages.txt | sed 's/.*android-//' | sort -V -u | tail -n 8 || true
 echo "=== available ndk ==="
 grep -Eo 'ndk;[0-9]+\.[0-9]+\.[0-9]+' /tmp/sdk-packages.txt | sed 's/ndk;//' | sort -V -u | tail -n 8 || true
 echo "=== available build-tools ==="
@@ -45,16 +52,20 @@ install_with_channels() {
     echo "$pkg already installed"
     return 0
   fi
-  if "$SDKMGR" --install "$pkg" > /dev/null 2>&1; then
-    echo "installed $pkg (stable)"
-    return 0
+  if ! "$SDKMGR" --install "$pkg" > /tmp/install.log 2>&1; then
+    echo "--- stable channel install of $pkg failed:"
+    tr '\r' '\n' < /tmp/install.log | grep -v '^\[' | tail -n 4 || true
+    if "$SDKMGR" --channel=3 --install "$pkg" > /tmp/install.log 2>&1; then
+      echo "installed $pkg (canary channel)"
+      return 0
+    fi
+    echo "--- canary channel install of $pkg failed:"
+    tr '\r' '\n' < /tmp/install.log | grep -v '^\[' | tail -n 4 || true
+    echo "could not install $pkg"
+    return 1
   fi
-  if "$SDKMGR" --channel=3 --install "$pkg" > /dev/null 2>&1; then
-    echo "installed $pkg (canary channel)"
-    return 0
-  fi
-  echo "could not install $pkg"
-  return 1
+  echo "installed $pkg (stable)"
+  return 0
 }
 
 echo "=== preinstalled packages ==="
@@ -64,7 +75,7 @@ install_with_channels "platform-tools" || true
 
 # ---- SDK platform (prefer API 37, else the highest stable one) ----
 COMPILE_SDK=""
-for candidate in 37 38 36 35 34; do
+for candidate in 37 38 36.1 36 35 34; do
   if install_with_channels "platforms;android-$candidate"; then
     COMPILE_SDK="$candidate"
     break
