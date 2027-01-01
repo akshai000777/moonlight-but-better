@@ -23,6 +23,7 @@ Every push to `main` builds the app and publishes it under
 | --- | --- |
 | `MoonlightButBetter-12.2-nonRoot-release.apk` | Minified release build, signed with the CI key, package `com.limelight.unofficial` |
 | `MoonlightButBetter-12.2-nonRoot-debug.apk` | Debug build (only published when the release build fails), package `com.limelight.debug` |
+| `SHA256SUMS.txt` / `APK-VERIFY.txt` | Checksums and the `apksigner` / `aapt2` verification report for the uploaded APKs |
 
 Sideload with:
 

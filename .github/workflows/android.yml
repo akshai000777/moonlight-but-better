@@ -106,7 +106,23 @@ jobs:
             esac
           done
           sha256sum *.apk > SHA256SUMS.txt
+          echo "SHA256SUMS written" 
           ls -lh
+
+      - name: Verify APKs
+        run: |
+          set -o pipefail
+          BT="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -n1)"
+          for apk in dist/*.apk; do
+            echo "=== $apk ==="
+            echo "--- signature ---"
+            "$BT/apksigner" verify --verbose --print-certs "$apk" || echo "WARNING: apksigner verify failed"
+            echo "--- manifest ---"
+            "$BT/aapt2" dump badging "$apk" | grep -E "^package|^application-label:|^sdkVersion|^targetSdkVersion|^native-code" || true
+            echo "--- native libraries ---"
+            unzip -l "$apk" | awk '/lib\/.*\.so$/ {print $4}' | sort || true
+            echo
+          done 2>&1 | tee dist/APK-VERIFY.txt
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
