@@ -1,0 +1,135 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish the built APKs as a GitHub release'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+env:
+  APP_VERSION: "12.2"
+  CI_KEYSTORE_PASSWORD: "moonlightbutbetter"
+  CI_KEY_ALIAS: "moonlightbutbetter"
+
+jobs:
+  build:
+    name: Build Moonlight But Better APKs
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK / NDK packages
+        run: |
+          set -eux
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager --install "platforms;android-37"
+          sdkmanager --install "ndk;29.0.14206865"
+          sdkmanager --install "build-tools;37.0.0" || sdkmanager --install "build-tools;36.0.0" || true
+
+      - name: Restore or create the release signing key
+        run: |
+          set -eux
+          mkdir -p signing
+          if [ -f signing/release-keystore.b64 ]; then
+            base64 -d signing/release-keystore.b64 > signing/release.jks
+          else
+            keytool -genkeypair -keystore signing/release.jks -storetype JKS \
+              -alias "$CI_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$CI_KEYSTORE_PASSWORD" -keypass "$CI_KEYSTORE_PASSWORD" \
+              -dname "CN=Moonlight But Better, OU=Unofficial Build, O=moonlight-but-better"
+            base64 -w 0 signing/release.jks > signing/release-keystore.b64
+            git config user.name  "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add signing/release-keystore.b64
+            git commit -m "ci: store persistent release signing key"
+            git push origin HEAD:main || echo "::warning::Could not persist the signing key (push rejected)."
+          fi
+
+      - name: Build release APK
+        id: release_build
+        continue-on-error: true
+        env:
+          MB_RELEASE_KEYSTORE: ${{ github.workspace }}/signing/release.jks
+          MB_RELEASE_KEYSTORE_PASSWORD: ${{ env.CI_KEYSTORE_PASSWORD }}
+          MB_RELEASE_KEY_ALIAS: ${{ env.CI_KEY_ALIAS }}
+          MB_RELEASE_KEY_PASSWORD: ${{ env.CI_KEYSTORE_PASSWORD }}
+          GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4g"
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace -x lint assembleNonRootRelease
+
+      - name: Build debug APK (fallback when the release build fails)
+        if: steps.release_build.outcome != 'success'
+        env:
+          GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4g"
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace -x lint assembleNonRootDebug
+
+      - name: Collect APKs
+        run: |
+          set -eux
+          mkdir -p dist
+          find app/build/outputs/apk -name '*.apk' -print -exec cp {} dist/ \;
+          cd dist
+          for f in *.apk; do
+            case "$f" in
+              *release*) mv "$f" "MoonlightButBetter-${APP_VERSION}-nonRoot-release.apk" ;;
+              *debug*)   mv "$f" "MoonlightButBetter-${APP_VERSION}-nonRoot-debug.apk" ;;
+            esac
+          done
+          sha256sum *.apk > SHA256SUMS.txt
+          ls -lh
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: moonlight-but-better-apks
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: github.event_name == 'push' || inputs.publish_release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION }}-build.${{ github.run_number }}
+          name: Moonlight But Better ${{ env.APP_VERSION }} (build ${{ github.run_number }})
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: false
+          body: |
+            Automated build of **Moonlight But Better** ${{ env.APP_VERSION }} from `${{ github.sha }}`.
+
+            ### Downloads
+            * `MoonlightButBetter-${{ env.APP_VERSION }}-nonRoot-release.apk` - release build (install as **Moonlight**, package `com.limelight.unofficial`)
+            * `MoonlightButBetter-${{ env.APP_VERSION }}-nonRoot-debug.apk` - debug build, only attached if the release build failed
+
+            ### Install
+            ```
+            adb install -r MoonlightButBetter-${{ env.APP_VERSION }}-nonRoot-release.apk
+            ```
+            Requires Android 5.0 (API 21) or newer. Devices with the official Moonlight app installed
+            keep their own copy - this is a separate package, so it installs side by side.
+
+            > APKs are signed with the project CI key, not with Moonlight's official signing key.
+          files: dist/*
+          fail_on_unmatched_files: false

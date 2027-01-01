@@ -1,1 +1,77 @@
-# moonlight-but-better
+# Moonlight But Better
+
+An unofficial Android client fork of [Moonlight](https://github.com/moonlight-stream/moonlight-android)
+(GameStream / NVIDIA GameStream client), based on Moonlight Android **12.2**.
+
+This repository contains the full Android project extracted from `src.rar`, wired up with the
+Gradle build files it needs, plus a CI pipeline that builds the APKs and publishes them as a
+GitHub release.
+
+## What this fork adds on top of upstream Moonlight 12.2
+
+* On-screen keyboard overlay (`KeyboardOverlayHelper`, `KeyboardButton`)
+* Editable on-screen controller layout (`OscEditActivity`, `activity_osc_edit.xml`)
+* Touchpad toggle button and a settings gear button for the virtual controller
+* Extra virtual-controller preferences wired into `preferences.xml`
+
+## Downloads
+
+Every push to `main` builds the app and publishes it under
+[Releases](../../releases):
+
+| File | What it is |
+| --- | --- |
+| `MoonlightButBetter-12.2-nonRoot-release.apk` | Minified release build, signed with the CI key, package `com.limelight.unofficial` |
+| `MoonlightButBetter-12.2-nonRoot-debug.apk` | Debug build (only published when the release build fails), package `com.limelight.debug` |
+
+Sideload with:
+
+```bash
+adb install -r MoonlightButBetter-12.2-nonRoot-release.apk
+```
+
+Minimum Android 5.0 (API 21). The app installs side by side with the official Moonlight app.
+
+## Building locally
+
+Requirements: JDK 17+, Android SDK with platform 37, build-tools 37, and NDK `29.0.14206865`.
+
+```bash
+echo "sdk.dir=$ANDROID_HOME" > local.properties
+./gradlew assembleNonRootRelease     # app/build/outputs/apk/nonRoot/release/
+./gradlew assembleNonRootDebug       # app/build/outputs/apk/nonRoot/debug/
+```
+
+The native libraries (`app/src/main/jni`) are built with `ndkBuild`; OpenSSL and Opus are
+vendored as prebuilt static libraries, and `moonlight-common-c` is vendored as source, so no
+submodules need to be fetched.
+
+### Signing
+
+Release builds are signed with the CI keystore stored at `signing/release-keystore.b64`
+(a base64 encoded JKS, generated on the first CI run). To sign with your own key, set:
+
+```bash
+export MB_RELEASE_KEYSTORE=/path/to/your.jks
+export MB_RELEASE_KEYSTORE_PASSWORD=...
+export MB_RELEASE_KEY_ALIAS=...
+export MB_RELEASE_KEY_PASSWORD=...
+./gradlew assembleNonRootRelease
+```
+
+> The CI key is a shared, public build key - it is only meant for sideloading builds, never for
+> anything published on Google Play.
+
+## CI
+
+`.github/workflows/android.yml` runs on every push to `main` (and on manual dispatch):
+
+1. Installs JDK 21, Android SDK platform 37, build-tools 37 and NDK 29.0.14206865
+2. Restores (or creates once, and commits back) the release signing key
+3. Builds `assembleNonRootRelease`, falling back to `assembleNonRootDebug`
+4. Uploads the APKs as workflow artifacts and attaches them to a `v12.2-build.N` release
+
+## License
+
+Moonlight is licensed under the GNU General Public License v3.0 - see [LICENSE.txt](LICENSE.txt).
+This fork is distributed under the same license, with no warranty.
