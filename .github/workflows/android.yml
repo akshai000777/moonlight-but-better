@@ -17,6 +17,7 @@ permissions:
 
 env:
   APP_VERSION: "12.2"
+  NDK_VERSION: "29.0.14206865"
   CI_KEYSTORE_PASSWORD: "moonlightbutbetter"
   CI_KEY_ALIAS: "moonlightbutbetter"
 
@@ -30,40 +31,68 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install SDK / NDK packages
         run: |
-          set -eux
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager --install "platforms;android-37"
-          sdkmanager --install "ndk;29.0.14206865"
-          sdkmanager --install "build-tools;37.0.0" || sdkmanager --install "build-tools;36.0.0" || true
+          set -eux -o pipefail
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          export ANDROID_SDK_ROOT="$SDK"
+          export ANDROID_HOME="$SDK"
+          echo "sdk.dir=$SDK" > local.properties
+          {
+            echo "== java =="; java -version 2>&1 || true
+            echo "== sdk root: $SDK =="; ls "$SDK" 2>&1 || true
+            echo "== cmdline tools =="; ls "$SDK"/cmdline-tools 2>&1 || true
+          } 2>&1 | tee build.log
+
+          SDKMGR="$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n1 || true)"
+          if [ -z "$SDKMGR" ]; then
+            echo "sdkmanager not found, installing commandline tools" | tee -a build.log
+            MLT="$(ls "$SDK"/cmdline-tools/latest 2>/dev/null || true)"
+            mkdir -p "$SDK/cmdline-tools"
+            curl -fsSL -o /tmp/clt.zip https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
+            unzip -q /tmp/clt.zip -d /tmp/clt
+            rm -rf "$SDK/cmdline-tools/latest"
+            mv /tmp/clt/cmdline-tools "$SDK/cmdline-tools/latest"
+            SDKMGR="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          echo "SDKMGR=$SDKMGR" | tee -a build.log
+          yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+          "$SDKMGR" --install "platforms;android-37" 2>&1 | tail -n 5 | tee -a build.log
+          "$SDKMGR" --install "ndk;$NDK_VERSION" 2>&1 | tail -n 5 | tee -a build.log
+          "$SDKMGR" --install "build-tools;37.0.0" 2>&1 | tail -n 3 | tee -a build.log || \
+            "$SDKMGR" --install "build-tools;36.0.0" 2>&1 | tail -n 3 | tee -a build.log || true
+          echo "== installed ==" | tee -a build.log
+          "$SDKMGR" --list_installed 2>&1 | tee -a build.log || true
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
 
       - name: Restore or create the release signing key
         run: |
-          set -eux
-          mkdir -p signing
-          if [ -f signing/release-keystore.b64 ]; then
-            base64 -d signing/release-keystore.b64 > signing/release.jks
-          else
-            keytool -genkeypair -keystore signing/release.jks -storetype JKS \
-              -alias "$CI_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass "$CI_KEYSTORE_PASSWORD" -keypass "$CI_KEYSTORE_PASSWORD" \
-              -dname "CN=Moonlight But Better, OU=Unofficial Build, O=moonlight-but-better"
-            base64 -w 0 signing/release.jks > signing/release-keystore.b64
-            git config user.name  "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add signing/release-keystore.b64
-            git commit -m "ci: store persistent release signing key"
-            git push origin HEAD:main || echo "::warning::Could not persist the signing key (push rejected)."
-          fi
+          set -eux -o pipefail
+          {
+            mkdir -p signing
+            if [ -f signing/release-keystore.b64 ]; then
+              echo "Restoring committed signing key"
+              base64 -d signing/release-keystore.b64 > signing/release.jks
+            else
+              echo "Generating a new signing key"
+              keytool -genkeypair -keystore signing/release.jks -storetype JKS \
+                -alias "$CI_KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
+                -storepass "$CI_KEYSTORE_PASSWORD" -keypass "$CI_KEYSTORE_PASSWORD" \
+                -dname "CN=Moonlight But Better, OU=Unofficial Build, O=moonlight-but-better"
+              base64 -w 0 signing/release.jks > signing/release-keystore.b64
+              git config user.name  "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git add signing/release-keystore.b64
+              git commit -m "ci: store persistent release signing key"
+              git push origin HEAD:main || echo "::warning::Could not persist the signing key."
+            fi
+          } 2>&1 | tee -a build.log
 
       - name: Build release APK
         id: release_build
@@ -75,22 +104,24 @@ jobs:
           MB_RELEASE_KEY_PASSWORD: ${{ env.CI_KEYSTORE_PASSWORD }}
           GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4g"
         run: |
+          set -o pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon --stacktrace -x lint assembleNonRootRelease
+          ./gradlew --no-daemon --stacktrace -x lint assembleNonRootRelease 2>&1 | tee -a build.log
 
       - name: Build debug APK (fallback when the release build fails)
         if: steps.release_build.outcome != 'success'
         env:
           GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4g"
         run: |
+          set -o pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon --stacktrace -x lint assembleNonRootDebug
+          ./gradlew --no-daemon --stacktrace -x lint assembleNonRootDebug 2>&1 | tee -a build.log
 
       - name: Collect APKs
         run: |
-          set -eux
+          set -eux -o pipefail
           mkdir -p dist
-          find app/build/outputs/apk -name '*.apk' -print -exec cp {} dist/ \;
+          find app/build/outputs/apk -name '*.apk' -print -exec cp {} dist/ \; 2>&1 | tee -a build.log
           cd dist
           for f in *.apk; do
             case "$f" in
@@ -109,7 +140,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub release
-        if: github.event_name == 'push' || inputs.publish_release
+        if: (github.event_name == 'push' || inputs.publish_release) && hashFiles('dist/*.apk') != ''
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.APP_VERSION }}-build.${{ github.run_number }}
@@ -120,16 +151,29 @@ jobs:
             Automated build of **Moonlight But Better** ${{ env.APP_VERSION }} from `${{ github.sha }}`.
 
             ### Downloads
-            * `MoonlightButBetter-${{ env.APP_VERSION }}-nonRoot-release.apk` - release build (install as **Moonlight**, package `com.limelight.unofficial`)
-            * `MoonlightButBetter-${{ env.APP_VERSION }}-nonRoot-debug.apk` - debug build, only attached if the release build failed
+            * `MoonlightButBetter-${{ env.APP_VERSION }}-nonRoot-release.apk` - release build (installs as **Moonlight**, package `com.limelight.unofficial`)
+            * `MoonlightButBetter-${{ env.APP_VERSION }}-nonRoot-debug.apk` - debug build, only attached when the release build fails
 
             ### Install
             ```
             adb install -r MoonlightButBetter-${{ env.APP_VERSION }}-nonRoot-release.apk
             ```
-            Requires Android 5.0 (API 21) or newer. Devices with the official Moonlight app installed
-            keep their own copy - this is a separate package, so it installs side by side.
+            Requires Android 5.0 (API 21) or newer. The package ID differs from the official
+            Moonlight app, so both can be installed side by side.
 
-            > APKs are signed with the project CI key, not with Moonlight's official signing key.
+            > APKs are signed with this project's CI key, not with Moonlight's official signing key.
           files: dist/*
           fail_on_unmatched_files: false
+
+      - name: Publish build log for diagnostics
+        if: always()
+        run: |
+          set -x
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p ci-logs
+          tail -c 300000 build.log > ci-logs/last-build.log 2>/dev/null || echo "no build log" > ci-logs/last-build.log
+          git checkout -B ci-logs
+          git add -f ci-logs/last-build.log
+          git commit -m "ci: build log for run ${{ github.run_number }}" || true
+          git push -f origin ci-logs || echo "::warning::Could not publish the build log."
