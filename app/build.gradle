@@ -6,10 +6,15 @@ apply plugin: 'com.android.application'
 // When unset, release APKs are signed with the debug key so they remain installable.
 def ciKeystore = System.getenv("MB_RELEASE_KEYSTORE")
 
-android {
-    ndkVersion "29.0.14206865"
+// Versions can be overridden from the command line (-PcompileSdkVersion / -PndkVersion)
+// so CI can fall back when an exact SDK/NDK release is not available.
+def compileSdkOverride = project.findProperty("compileSdkVersion")
+def ndkVersionOverride = project.findProperty("ndkVersion")
 
-    compileSdk 37
+android {
+    ndkVersion (ndkVersionOverride ? ndkVersionOverride.toString() : "29.0.14206865")
+
+    compileSdk (compileSdkOverride ? compileSdkOverride.toInteger() : 37)
 
     namespace 'com.limelight'
 
