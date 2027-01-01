@@ -38,38 +38,8 @@ jobs:
 
       - name: Install SDK / NDK packages
         run: |
-          set -eux -o pipefail
-          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          export ANDROID_SDK_ROOT="$SDK"
-          export ANDROID_HOME="$SDK"
-          echo "sdk.dir=$SDK" > local.properties
-          {
-            echo "== java =="; java -version 2>&1 || true
-            echo "== sdk root: $SDK =="; ls "$SDK" 2>&1 || true
-            echo "== cmdline tools =="; ls "$SDK"/cmdline-tools 2>&1 || true
-          } 2>&1 | tee build.log
-
-          SDKMGR="$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n1 || true)"
-          if [ -z "$SDKMGR" ]; then
-            echo "sdkmanager not found, installing commandline tools" | tee -a build.log
-            MLT="$(ls "$SDK"/cmdline-tools/latest 2>/dev/null || true)"
-            mkdir -p "$SDK/cmdline-tools"
-            curl -fsSL -o /tmp/clt.zip https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
-            unzip -q /tmp/clt.zip -d /tmp/clt
-            rm -rf "$SDK/cmdline-tools/latest"
-            mv /tmp/clt/cmdline-tools "$SDK/cmdline-tools/latest"
-            SDKMGR="$SDK/cmdline-tools/latest/bin/sdkmanager"
-          fi
-          echo "SDKMGR=$SDKMGR" | tee -a build.log
-          yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
-          "$SDKMGR" --install "platforms;android-37" 2>&1 | tail -n 5 | tee -a build.log
-          "$SDKMGR" --install "ndk;$NDK_VERSION" 2>&1 | tail -n 5 | tee -a build.log
-          "$SDKMGR" --install "build-tools;37.0.0" 2>&1 | tail -n 3 | tee -a build.log || \
-            "$SDKMGR" --install "build-tools;36.0.0" 2>&1 | tail -n 3 | tee -a build.log || true
-          echo "== installed ==" | tee -a build.log
-          "$SDKMGR" --list_installed 2>&1 | tee -a build.log || true
-          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
-          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          set -o pipefail
+          bash .github/scripts/setup-android.sh 2>&1 | tee build.log
 
       - name: Restore or create the release signing key
         run: |
@@ -106,7 +76,10 @@ jobs:
         run: |
           set -o pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon --stacktrace -x lint assembleNonRootRelease 2>&1 | tee -a build.log
+          ./gradlew --no-daemon --stacktrace -x lint \
+            ${COMPILE_SDK:+-PcompileSdkVersion=$COMPILE_SDK} \
+            ${NDK_VERSION:+-PndkVersion=$NDK_VERSION} \
+            assembleNonRootRelease 2>&1 | tee -a build.log
 
       - name: Build debug APK (fallback when the release build fails)
         if: steps.release_build.outcome != 'success'
@@ -115,7 +88,10 @@ jobs:
         run: |
           set -o pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon --stacktrace -x lint assembleNonRootDebug 2>&1 | tee -a build.log
+          ./gradlew --no-daemon --stacktrace -x lint \
+            ${COMPILE_SDK:+-PcompileSdkVersion=$COMPILE_SDK} \
+            ${NDK_VERSION:+-PndkVersion=$NDK_VERSION} \
+            assembleNonRootDebug 2>&1 | tee -a build.log
 
       - name: Collect APKs
         run: |
