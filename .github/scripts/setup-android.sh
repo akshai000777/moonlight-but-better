@@ -73,11 +73,14 @@ list_installed | grep -E '^(platforms|ndk|build-tools|cmake|platform-tools)' | s
 
 install_with_channels "platform-tools" || true
 
-# ---- SDK platform (prefer API 37, else the highest stable one) ----
+# ---- SDK platform ----
+# API levels >= 36 can be published as minor-versioned packages (android-36.1,
+# android-37.0, ...), so probe those ids before the plain major ones.
 COMPILE_SDK=""
-for candidate in 37 38 36.1 36 35 34; do
-  if install_with_channels "platforms;android-$candidate"; then
-    COMPILE_SDK="$candidate"
+for candidate in android-37.0 android-37 android-36.1 android-36 android-35 android-34; do
+  if install_with_channels "platforms;$candidate"; then
+    major="${candidate#android-}"
+    COMPILE_SDK="${major%%.*}"
     break
   fi
 done
