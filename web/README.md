@@ -21,6 +21,37 @@ page.
 
 **Option C — any static host.** Copy the folder, serve it, done.
 
+## Opening the GUI on a phone or tablet
+
+The hosted copy is a launcher as well as a client. Two ways to get a device
+straight into the GUI:
+
+1. **From the page** - type the bridge address and tap **Open the GUI on this
+   device**. It navigates to `https://<pc-ip>:8770/`, the bridge's own page, which
+   *is* allowed to reach your PC (a page served over HTTPS cannot open a `ws://`
+   socket to a LAN address).
+2. **From a link** - `?host=` turns any URL into a one-tap launcher, so you can
+   bookmark it or turn it into a QR code:
+
+   ```
+   https://<user>.github.io/moonlight-but-better/?host=192.168.1.20:8770
+   ```
+
+   The bridge's own address works too: `https://192.168.1.20:8770/?host=192.168.1.20:8770`
+   (it detects that it is already the GUI and stays put).
+
+## Fullscreen
+
+A real fullscreen button, on both screens:
+
+* **Connect screen** - the **Fullscreen** button next to Connect.
+* **Player** - the expand icon in the bottom bar, or press `F`.
+
+State is shared: the button reports `aria-pressed`, and it follows the browser's
+own `Esc` exit. iPhone and iPad Safari ship no `Element.requestFullscreen`, so
+there the app falls back to a CSS fullscreen that fills the viewport and hides
+the page chrome instead of showing a dead button.
+
 ## Files
 
 ```
@@ -33,6 +64,7 @@ assets/js/input.js      pointer lock, keyboard, wheel, gamepad, touch
 assets/js/stats.js      fps / bitrate / RTT sampling
 assets/js/ui.js         DOM helpers, toasts, segmented controls
 assets/js/store.js      localStorage settings
+assets/js/fullscreen.js portable fullscreen (native API, webkit prefix, iOS fallback)
 sw.js, manifest.webmanifest, icons/   installable PWA shell
 ```
 
@@ -42,7 +74,7 @@ sw.js, manifest.webmanifest, icons/   installable PWA shell
 | --- | --- |
 | Click the picture | capture the mouse (pointer lock) |
 | `Esc` | release the mouse |
-| `F` | fullscreen |
+| `F` | fullscreen (or the button on screen) |
 | `I` | toggle the stats overlay |
 | Gamepad | press any button once so the browser exposes it |
 
@@ -63,6 +95,15 @@ modes — in one predictable place.
 `.github/workflows/pages.yml` syntax-checks every module, validates the
 manifest, fails if `index.html` references a file that does not exist, and then
 publishes `web/` to GitHub Pages on every push to `main`.
+
+## Tests
+
+```bash
+node web/test/address.test.mjs     # address parsing + launcher URL (11 cases)
+node web/test/fullscreen.test.mjs  # native API, iPhone fallback, events (18 cases)
+```
+
+Both run in CI before anything is published.
 
 ## Known limits
 

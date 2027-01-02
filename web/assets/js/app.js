@@ -1,10 +1,11 @@
 // Moonlight Web — page orchestration.
 
-import { BridgeClient, parseTarget } from "./api.js";
+import { BridgeClient, parseTarget, guiUrl } from "./api.js";
 import { answerOffer } from "./rtc.js";
 import { InputRouter } from "./input.js";
 import { StatsMonitor } from "./stats.js";
 import { loadSettings, saveSettings, rememberTarget } from "./store.js";
+import { fullscreen } from "./fullscreen.js";
 import {
   el,
   setStatus,
@@ -90,6 +91,7 @@ function wireSettings() {
   el.switchTouch.addEventListener("change", () => {
     update({ touch: el.switchTouch.checked });
     state.input?.setTouchEnabled(el.switchTouch.checked);
+    document.body.classList.toggle("touch-stage", el.switchTouch.checked);
   });
   el.switchHud.addEventListener("change", () => {
     update({ showStats: el.switchHud.checked });
@@ -352,20 +354,105 @@ function endSession(reason) {
 
 /* --------------------------------------------------------------- actions */
 
-function toggleFullscreen() {
-  if (document.fullscreenElement) {
-    document.exitFullscreen().catch(() => {});
+/* ------------------------------------------------------------ fullscreen */
+
+/** Fullscreen the stage while playing, the whole page before that. */
+function fullscreenTarget() {
+  return el.screenSession.hidden ? document.documentElement : el.stage;
+}
+
+/**
+ * One source of truth for both fullscreen buttons (connect screen + player
+ * bar) and for the browser's own Esc exit.
+ */
+function syncFullscreenUi() {
+  const active = fullscreen.isActive();
+  document.body.classList.toggle("is-fullscreen", active);
+  for (const button of [el.btnFullscreen, el.btnFullscreenConnect]) {
+    if (!button) continue;
+    button.setAttribute("aria-pressed", String(active));
+    button.setAttribute("aria-label", active ? "Exit fullscreen" : "Enter fullscreen");
+    button.title = active ? "Exit fullscreen (F)" : "Fullscreen (F)";
+    const label = button.querySelector(".btn-label-fs");
+    if (label) label.textContent = active ? "Exit fullscreen" : "Fullscreen";
+  }
+}
+
+async function toggleFullscreen() {
+  if (!fullscreen.isSupported()) {
+    toast("This browser does not allow fullscreen", "error");
     return;
   }
-  const target = document.documentElement;
-  const request = target.requestFullscreen?.({ navigationUI: "hide" });
-  if (request && typeof request.then === "function") {
-    request
-      .then(() => {
-        navigator.keyboard?.lock?.(["Escape"]).catch(() => {});
-      })
-      .catch(() => toast("Fullscreen was blocked by the browser", "error"));
+  try {
+    const changed = await fullscreen.toggle(fullscreenTarget());
+    if (!changed) {
+      toast("Fullscreen was blocked — tap the page first, then try again", "error");
+      return;
+    }
+    // Keyboard lock keeps Esc/Alt+Tab on the host while playing (Chrome only).
+    if (fullscreen.isActive() && fullscreen.mode() === "native") {
+      navigator.keyboard?.lock?.(["Escape"]).catch(() => {});
+    }
+  } catch {
+    toast("Fullscreen was blocked by the browser", "error");
   }
+  syncFullscreenUi();
+}
+
+/* ------------------------------------------------------- device launcher */
+
+/**
+ * The GitHub Pages copy cannot open a ws:// socket from an https:// page, so it
+ * doubles as a launcher: one tap sends the device to the bridge's own page,
+ * which can.
+ */
+function updateDeviceLauncher() {
+  if (detectBundledBridge()) {
+    el.deviceCta.hidden = true;
+    return;
+  }
+  el.deviceCta.hidden = false;
+  const raw = el.inputHost.value.trim() || state.settings.host || "";
+  const url = raw ? guiUrl(raw) : null;
+  if (url) {
+    el.linkOpenDevice.href = url;
+    el.deviceHelp.textContent = `Opens ${url} on this device — the bridge's own page, which is allowed to reach your PC.`;
+  } else {
+    el.linkOpenDevice.href = "#";
+    el.deviceHelp.textContent = "Enter the bridge address above, then tap to open its GUI on this device.";
+  }
+}
+
+function openOnDevice(event) {
+  const raw = el.inputHost.value.trim() || state.settings.host || "";
+  const url = raw ? guiUrl(raw) : null;
+  if (!url) {
+    event.preventDefault();
+    el.inputHost.focus();
+    showError("Enter the bridge address first", "It looks like 192.168.1.20:8770");
+    return;
+  }
+  rememberTarget(raw, el.inputToken.value.trim() || state.settings.token || "");
+  // Keep the anchor's href current, then let the browser follow it.
+  el.linkOpenDevice.href = url;
+  toast(`Opening ${url}`, "info", 2000);
+}
+
+/** `?host=192.168.1.20:8770` turns any link into a one-tap launcher. */
+function handleHostParam() {
+  const params = new URLSearchParams(location.search);
+  const fromQuery = params.get("host") || params.get("bridge");
+  const fromHash = location.hash.startsWith("#host=") ? decodeURIComponent(location.hash.slice(6)) : "";
+  const raw = (fromQuery || fromHash || "").trim();
+  if (!raw) return false;
+  const target = parseTarget(raw);
+  if (!target) return false;
+  el.inputHost.value = raw;
+  if (detectBundledBridge()) return false;
+  updateDeviceLauncher();
+  toast(`Opening the GUI at ${target.primary.origin}`, "info", 2600);
+  setTimeout(() => location.assign(`${target.primary.origin}/`), 800);
+  return true;
 }
 
 function wireSessionControls() {
@@ -389,6 +476,13 @@ function wireSessionControls() {
   });
 
   el.btnFullscreen.addEventListener("click", toggleFullscreen);
+  el.btnFullscreenConnect?.addEventListener("click", toggleFullscreen);
+  fullscreen.onChange(syncFullscreenUi);
+  syncFullscreenUi();
+
+  el.inputHost.addEventListener("input", updateDeviceLauncher);
+  el.inputToken.addEventListener("input", updateDeviceLauncher);
+  el.linkOpenDevice?.addEventListener("click", openOnDevice);
   el.btnDisconnect.addEventListener("click", () => endSession("Disconnected"));
   el.btnVeilCancel = document.getElementById("btn-veil-cancel");
   el.btnVeilCancel?.addEventListener("click", () => endSession("Cancelled"));
@@ -429,6 +523,10 @@ function boot() {
   } else if (state.settings.host) {
     el.inputHost.value = state.settings.host;
   }
+
+  updateDeviceLauncher();
+  handleHostParam();
+  document.body.classList.toggle("touch-stage", Boolean(state.settings.touch));
 
   if (!window.isSecureContext) {
     showNote("This page is not a secure context: the browser will block gamepads and keyboard lock. Open the bridge's own HTTPS address for the full experience.");

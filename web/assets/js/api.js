@@ -59,6 +59,16 @@ export function parseTarget(raw, pageProtocol, pageLocation) {
   };
 }
 
+/**
+ * The address of the bridge's own GUI for whatever the user typed. This is what
+ * the "open on this device" launcher navigates to, so it is kept pure and
+ * unit tested.
+ */
+export function guiUrl(raw, pageProtocol, pageLocation) {
+  const target = parseTarget(raw, pageProtocol, pageLocation);
+  return target ? `${target.primary.origin}/` : null;
+}
+
 export class BridgeError extends Error {
   constructor(message, detail) {
     super(message);
