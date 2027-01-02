@@ -31,6 +31,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: bridge/package-lock.json
       - name: Syntax-check every module
         run: |
           set -e
@@ -43,6 +45,12 @@ jobs:
         run: |
           node web/test/address.test.mjs
           node web/test/fullscreen.test.mjs
+      - name: Bridge unit tests
+        run: node bridge/test/tunnel.test.js
+      - name: Install bridge dependencies
+        run: npm ci --prefix bridge
+      - name: Bridge end-to-end tests (tunnel + RTP)
+        run: npm test --prefix bridge
       - name: Bridge entry point is committed
         run: |
           set -e

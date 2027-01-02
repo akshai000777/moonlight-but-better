@@ -57,19 +57,26 @@ npm start          # prints https://<pc-ip>:8770 and a 6-digit pairing code
 npm run demo       # no capture permissions needed: streams a test pattern
 ```
 
-The client is also published to GitHub Pages by `.github/workflows/pages.yml`. Note that a page
-served over HTTPS cannot open a `ws://` socket to a LAN address, so for real play use the copy the
-* **Launcher link** - the hosted copy is also a one-tap launcher for phones and tablets, with a
-  **Fullscreen** button on both the connect screen and the player (iOS gets a CSS fallback, since
-  Safari exposes no fullscreen API there). `?host=192.168.1.20:8770` makes any URL open the GUI.
-bridge serves itself (`https://<pc-ip>:8770`) - it is the same bundle.
+**Hosting.** `.github/workflows/pages.yml` publishes `web/` to GitHub Pages (switch it on under
+Settings -> Pages -> Source: GitHub Actions). That hosted copy cannot open a `ws://` socket to a LAN
+address, so it doubles as a launcher: tap **Open the GUI on this device**, or use a link such as
+`?host=192.168.1.20:8770`, to jump to the bridge's own page - the same bundle - where the connection
+works.
+
+**Online, from anywhere.** `npm start -- --online` puts the GUI on a public HTTPS URL through
+cloudflared, localtunnel or ngrok. The page recognises itself on that origin through `/health`, STUN
+is on by default so the video can find a path outside the LAN, and pairing codes are rate limited so
+an exposed bridge is not an open door.
+
+**Fullscreen** is a button on both the connect screen and the player (iOS gets a CSS fallback, since
+Safari exposes no fullscreen API there).
 
 | Works today | Not yet |
 | --- | --- |
 | H.264 60 fps screen capture, hardware encode, Opus audio | HEVC / AV1 (no SDP helper in werift yet) |
 | Relative mouse, keyboard, wheel, touch, up to 16 gamepads detected | Gamepad *injection* (needs ViGEm / `uinput`) |
-| Linux X11 and Windows input backends, macOS best-effort | Wayland sessions, NAT traversal (LAN only) |
-| Pairing code, self-signed TLS, view-only mode | Multiple simultaneous viewers of one machine |
+| Linux X11 and Windows input backends, macOS best-effort | Wayland sessions, TURN relay for strict NATs |
+| Pairing code + lockout, self-signed TLS, public tunnel, view-only mode | Multiple simultaneous viewers of one machine |
 
 ## Downloads
 

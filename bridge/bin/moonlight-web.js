@@ -4,7 +4,6 @@
 const os = require("node:os");
 const { resolveConfig, saveConfigFile, saveToken, newToken, DATA_DIR } = require("../src/config");
 const { createLogger } = require("../src/log");
-const { createBridge } = require("../src/server");
 
 const HELP = `
 Moonlight Web bridge ${require("../package.json").version}
@@ -34,6 +33,10 @@ Server
   --token <digits>         fixed pairing code
   --reset-token            generate a new pairing code and exit
   --ice-host <address>     add a host candidate (repeatable, unusual networks)
+  --online                 host the GUI publicly through a tunnel
+  --tunnel <provider>      cloudflared | localtunnel | ngrok | auto          [auto]
+  --no-stun                do not use STUN (LAN only)
+  --stun <url>             STUN server to use (repeatable)   [stun:stun.l.google.com:19302]
   --no-input               view-only stream, no mouse or keyboard injection
   --log-level <level>      silent | error | warn | info | debug                 [info]
   --save                   persist the current settings to ~/.moonlight-web/config.json
@@ -44,6 +47,7 @@ function parseArgs(argv) {
   const overrides = {};
   const flags = { save: false, resetToken: false, help: false };
   const iceHosts = [];
+  let stunServers = [];
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -72,6 +76,10 @@ function parseArgs(argv) {
       case "--token": overrides.token = next(); break;
       case "--reset-token": flags.resetToken = true; break;
       case "--ice-host": iceHosts.push(next()); break;
+      case "--online": overrides.tunnel = overrides.tunnel || "auto"; break;
+      case "--tunnel": overrides.tunnel = next() || "auto"; break;
+      case "--no-stun": overrides.stun = "none"; break;
+      case "--stun": (stunServers.length ? stunServers : (stunServers = [])).push(next()); break;
       case "--no-input": overrides.input = false; break;
       case "--log-level": overrides.logLevel = next(); break;
       case "--save": flags.save = true; break;
@@ -83,10 +91,11 @@ function parseArgs(argv) {
     }
   }
   if (iceHosts.length) overrides.iceHosts = iceHosts;
+  if (stunServers.length) overrides.stun = stunServers;
   return { overrides, flags };
 }
 
-function banner({ scheme, urls, token, source, input }) {
+function banner({ scheme, urls, token, source, input, hosting = "LAN only (pass --online to host it publicly)" }) {
   const lines = [
     "",
     `  Moonlight Web bridge  ·  ${os.hostname()}`,
@@ -96,6 +105,7 @@ function banner({ scheme, urls, token, source, input }) {
     `  Code      ${token}`,
     `  Source    ${source}`,
     `  Input     ${input.name === "none" ? "disabled (view only)" : input.name}`,
+    `  Hosting   ${hosting}`,
     `  ${"-".repeat(52)}`,
     scheme === "https"
       ? `  The certificate is self-signed: accept the browser warning once.`
@@ -128,9 +138,38 @@ async function main() {
     log.info(`settings saved to ${DATA_DIR}/config.json`);
   }
 
+  // Required lazily so --help and --reset-token work before `npm install`.
+  const { createBridge } = require("../src/server");
   const bridge = await createBridge({ config, log });
-  const { urls } = await bridge.listen();
-  banner({ scheme: urls[0].split(":")[0], urls, token: bridge.token, source: config.source, input: bridge.injector });
+  const { urls, tunnelReady } = await bridge.listen();
+  banner({
+    scheme: urls[0].split(":")[0],
+    urls,
+    token: bridge.token,
+    source: config.source,
+    input: bridge.injector,
+    hosting: config.tunnel ? "opening a public tunnel…" : undefined,
+  });
+
+  if (tunnelReady) {
+    tunnelReady.then((info) => {
+      if (!info) {
+        process.stdout.write("  The public tunnel could not be opened; the LAN address above still works.\n\n");
+        return;
+      }
+      const lines = [
+        `  ${"-".repeat(52)}`,
+        `  Public    ${info.url}`,
+        `  Provider  ${info.provider}`,
+        `  Open that URL on any device, anywhere, and use the same code.`,
+        `  Only the page and signalling travel through the tunnel; video needs`,
+        `  STUN or a forwarded UDP port to connect from outside your network.`,
+        `  ${"-".repeat(52)}`,
+        "",
+      ];
+      process.stdout.write(`${lines.join("\n")}\n`);
+    });
+  }
 
   const shutdown = async () => {
     process.stdout.write("\n  Stopping...\n");

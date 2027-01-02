@@ -79,6 +79,10 @@ Server
   --token <digits>         fixed pairing code
   --reset-token            print a new pairing code and exit
   --ice-host <address>     extra host candidate for odd networks (repeatable)
+  --online                 host the GUI publicly through a tunnel
+  --tunnel <provider>      cloudflared | localtunnel | ngrok | auto        [auto]
+  --no-stun                disable STUN (LAN only)
+  --stun <url>             STUN server to use (repeatable)
   --no-input               view-only stream
   --log-level <level>      silent | error | warn | info | debug           [info]
   --save                   persist the current settings
@@ -87,6 +91,62 @@ Server
 Settings persist in `~/.moonlight-web/config.json`; the pairing code lives in
 `~/.moonlight-web/token` and the self-signed certificate in
 `~/.moonlight-web/{cert,key}.pem`.
+
+## Host it online
+
+By default the GUI is reachable on your LAN only. `--online` puts it on a public
+HTTPS URL so a phone on mobile data, or a friend in another city, can open the
+page:
+
+```bash
+npm start -- --online
+```
+
+```
+  ----------------------------------------------------
+  Public    https://quiet-river-1234.trycloudflare.com
+  Provider  cloudflared
+  Open that URL on any device, anywhere, and use the same code.
+```
+
+| Provider | Install | Notes |
+| --- | --- | --- |
+| `cloudflared` (default) | [cloudflared releases](https://github.com/cloudflare/cloudflared/releases), `brew install cloudflared`, `winget install Cloudflare.cloudflared` | Free quick tunnels, no account, random URL each start. |
+| `localtunnel` | nothing — runs through `npx` | Needs npm at runtime; loca.lt may ask for a "tunnel password" (your public IP). |
+| `ngrok` | `ngrok` + a free auth token | Stable-ish URLs, needs `ngrok config add-authtoken`. |
+
+Force one with `--tunnel cloudflared`, or disable STUN with `--no-stun`.
+
+The page recognises itself through a tunnel: it probes `/health` on its own
+origin, so the address field is prefilled and the "open on this device" launcher
+hides. Everything travels over `wss://` on port 443, so no mixed content and no
+certificate warning.
+
+### What the tunnel does *not* do
+
+The tunnel carries the **page and the signalling socket**. The video is a direct
+WebRTC peer connection between the browser and this machine, so from outside your
+LAN it still has to find a path:
+
+* **Same Wi-Fi** — always works.
+* **Different network** — STUN (on by default, `stun:stun.l.google.com:19302`)
+  lets both sides discover their public addresses. This works when at least one
+  side is not behind a symmetric NAT.
+* **Symmetric NAT on both ends** — needs a relay: forward a UDP port range to
+  this machine and add `--ice-host <your-public-ip>`, or put a TURN server in
+  front (not wired up yet).
+
+So: the page opens anywhere, the stream works on the LAN immediately and over
+the internet when NAT cooperates.
+
+### Security
+
+* The pairing code is still required — a tunnel does not make the stream public.
+* Ten wrong codes from one address lock that address out for five minutes
+  (`src/ratelimit.js`); the forwarded address is read from `CF-Connecting-IP` /
+  `X-Forwarded-For`, so it works through a tunnel.
+* The tunnel URL is unguessable but not secret; stop the bridge (`Ctrl+C`) when
+  you are done, or run without `--online`.
 
 ## Input injection
 

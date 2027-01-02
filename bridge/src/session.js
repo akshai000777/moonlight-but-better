@@ -79,9 +79,12 @@ class Session {
     this.config = config;
     const codecs = this.codecConfig(config);
 
+    const iceServers = (config.stun || []).map((urls) => ({ urls }));
     this.pc = new RTCPeerConnection({
       codecs: { video: [codecs.video], audio: config.audio ? [codecs.audio] : [] },
-      iceServers: [],
+      // STUN lets a browser outside this LAN discover the public side of the
+      // video path; without it, internet play only works with port forwarding.
+      iceServers,
       iceAdditionalHostAddresses: config.iceHosts || undefined,
     });
 
