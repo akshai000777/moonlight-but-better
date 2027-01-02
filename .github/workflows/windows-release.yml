@@ -96,9 +96,34 @@ jobs:
         run: |
           # Runs the real staged node.exe against the real staged ffmpeg.exe, with
           # no npm anywhere: if this passes, a clean Windows 11 box will work.
+          #
+          # The assertion is deliberately narrow - "the bundled ffmpeg is found and
+          # can open an encoder" - because --doctor's exit code also folds in the
+          # state of the runner's firewall and port 8770, which are not what this
+          # step is about. The whole report is printed either way.
           $env:FFMPEG_PATH = "$PWD/out/stage/ffmpeg.exe"
-          & "out/stage/node.exe" "out/stage/bridge/bin/moonlight-web.js" --doctor
-          if ($LASTEXITCODE -ne 0) { throw "the staged bundle failed its own environment check" }
+          Write-Host "FFMPEG_PATH=$env:FFMPEG_PATH"
+          Write-Host "staged ffmpeg: $((Get-Item out/stage/ffmpeg.exe).Length) bytes"
+
+          $report = (& "out/stage/node.exe" "out/stage/bridge/bin/moonlight-web.js" --doctor 2>&1 | Out-String)
+          $code = $LASTEXITCODE
+          Write-Host $report
+          Write-Host "doctor exit code: $code"
+
+          $encoders = (& "out/stage/ffmpeg.exe" -hide_banner -encoders 2>&1 | Out-String)
+          Write-Host ($encoders -split "`n" | Select-String "nvenc|libx264" | Out-String)
+
+          $problems = @()
+          if ($report -match "ffmpeg\s+not found") { $problems += "the staged ffmpeg was not found by the check" }
+          if ($report -notmatch "Encoder\s+\S") { $problems += "no encoder was chosen" }
+          if ($report -notmatch "h264_nvenc unavailable") { Write-Host "note: NVENC was not reported as unavailable (a GPU runner?)" }
+
+          if ($problems.Count -gt 0) {
+            $snippet = (($report -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 12) -join ' | ')
+            Write-Host "::error title=Staged bundle check failed::$($problems -join '; ') :: $snippet"
+            throw ($problems -join "; ")
+          }
+          Write-Host "staged bundle can encode: $((($report -split "`n") | Select-String "Encoder" | Out-String).Trim())"
 
       - name: Serve the staged client once
         shell: pwsh
