@@ -6,6 +6,11 @@ on:
     paths:
       - "web/**"
       - ".github/workflows/pages.yml"
+  pull_request:
+    paths:
+      - "web/**"
+      - "bridge/**"
+      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:
@@ -64,6 +69,7 @@ jobs:
 
   deploy:
     name: Publish to GitHub Pages
+    if: github.event_name != 'pull_request'
     needs: verify
     runs-on: ubuntu-latest
     environment:
