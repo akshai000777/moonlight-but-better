@@ -71,6 +71,7 @@ function safeRun(run, cmd, args, options = {}) {
       ok: false,
       stdout: String(error.stdout || ""),
       stderr: String(error.stderr || error.message || ""),
+      error: String(error.message || ""),
       status: error.status,
     };
   }
@@ -164,6 +165,21 @@ function probeVersion(ffmpegPath, run) {
   return match ? match[1] : "unknown";
 }
 
+/**
+ * Same probe, but keeps the reason on failure. "ffmpeg not found" is useless
+ * when the binary is there and simply would not run - ENOENT for a mistyped
+ * FFMPEG_PATH, a permission error, a truncated download.
+ */
+function inspectVersion(ffmpegPath, run) {
+  const result = safeRun(run, ffmpegPath, ["-hide_banner", "-version"], { timeout: 8000 });
+  if (!result.ok) {
+    const detail = lastLine(result.stderr) || String(result.error || "").trim() || "did not run";
+    return { version: null, detail };
+  }
+  const match = /ffmpeg version (\S+)/.exec(result.stdout);
+  return { version: match ? match[1] : "unknown", detail: "" };
+}
+
 /** What the binary *claims* to have. Only used to skip impossible probes - the
  *  real answer comes from probeEncoder. */
 function probeAvailableEncoders(ffmpegPath, run) {
@@ -224,9 +240,10 @@ function detectFfmpeg(config = {}, { run = defaultRun, codec = "h264", candidate
   const hardwareFailures = [];
 
   for (const candidate of list) {
-    const version = probeVersion(candidate.path, run);
+    const inspected = inspectVersion(candidate.path, run);
+    const version = inspected.version;
     if (!version) {
-      probed.push({ ...candidate, version: null, encoder: null, failures: [{ encoder: "-", detail: "not runnable" }], hardware: false });
+      probed.push({ ...candidate, version: null, encoder: null, failures: [{ encoder: "-", detail: inspected.detail }], hardware: false });
       continue;
     }
     const compiled = probeAvailableEncoders(candidate.path, run);
@@ -497,6 +514,10 @@ function formatReport(report, { colour = false } = {}) {
     }
   } else {
     lines.push(`  ${pad("ffmpeg", 10)}${warn("not found - run with --fix, or install ffmpeg yourself")}`);
+    for (const candidate of report.ffmpeg.candidates.slice(0, 5)) {
+      const why = (candidate.failures && candidate.failures[0] && candidate.failures[0].detail) || "did not run";
+      lines.push(`  ${pad("", 10)}${pad(candidate.path, 34)}${why} (${candidate.source})`);
+    }
   }
 
   lines.push(`  ${pad("Audio", 10)}${report.audio.available ? ok(report.audio.device) : warn(`off - ${report.audio.note}`)}`);
@@ -587,6 +608,7 @@ module.exports = {
   ffmpegCandidates,
   encoderCandidates,
   probeVersion,
+  inspectVersion,
   probeAvailableEncoders,
   probeEncoder,
   detectFfmpeg,

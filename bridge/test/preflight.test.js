@@ -175,6 +175,13 @@ async function main() {
     check("no ffmpeg -> no encoder", result.encoder.chosen === null);
     check("no ffmpeg -> not ok", result.ok === false);
     check("no ffmpeg -> install fix", result.fixes.some((fix) => fix.id === "ffmpeg"));
+
+    // "not found" must say *why* each candidate was rejected, or a mistyped
+    // FFMPEG_PATH looks exactly like ffmpeg being absent.
+    const lines = formatReport(result).join("\n");
+    check("the report names the rejected candidate", lines.includes("/fake/ffmpeg"));
+    check("...and its source", /\(bundled\)/.test(lines));
+    check("...and the reason", /not executable/.test(lines), lines.split("\n").slice(0, 6).join(" | "));
   }
 
   /* ------------------------------------------------------- windows audio */
