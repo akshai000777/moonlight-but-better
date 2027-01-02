@@ -9,6 +9,8 @@ on:
       # pages workflow handles that side.
       - 'web/**'
       - 'bridge/**'
+      # The Windows installer is packaged by windows-release.yml.
+      - 'windows/**'
   workflow_dispatch:
     inputs:
       publish_release:

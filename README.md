@@ -84,6 +84,14 @@ cannot open a `ws://` socket to a LAN address, so it doubles as a launcher: past
 and tap **Click here to open your PC**, which lands on the bridge's own page - the same bundle - where
 the connection works.
 
+**Windows 11, one .exe.** [`windows/`](windows) packages the bridge into a
+self-contained installer - `node.exe`, a current ffmpeg, the bridge and the web
+client - so a clean Windows 11 machine needs no Node, no ffmpeg and no npm. It
+offers to open TCP 8770 in the firewall, to start the bridge at sign-in, and to
+drop a desktop shortcut; uninstalling removes all three. Sound needs the
+virtual-audio-capturer device (from *screen-capture-recorder*); without it the
+bridge streams video only and says so instead of failing.
+
 **One-tap link.** Append the address and the landing page redirects by itself, which is the quickest
 route from a phone or a bookmark:
 
@@ -109,6 +117,7 @@ Safari exposes no fullscreen API there).
 | Linux X11 and Windows input backends, macOS best-effort | Wayland sessions, TURN relay for strict NATs |
 | Pairing code + lockout, self-signed TLS, public tunnel, view-only mode | Multiple simultaneous viewers of one machine |
 | Startup environment check with `--fix` (encoder probe, audio device, port, firewall, labelled LAN/Tailscale URLs) | Automatic TURN relay for strict NATs |
+| Self-contained Windows 11 installer (bundled Node + current ffmpeg, firewall + start-up entries) | Signed installer, auto-update |
 
 ## Downloads
 
