@@ -169,7 +169,7 @@ async function connect(event) {
   setStatus("connecting", "Connecting");
   veil(true, "Reaching the bridge…");
   showScreen("session");
-  el.stageTitle.textContent = `${target.host}:${target.port}`;
+  el.stageTitle.textContent = target.port ? `${target.host}:${target.port}` : target.host;
 
   const client = new BridgeClient();
   state.client = client;
@@ -441,6 +441,7 @@ async function toggleFullscreen() {
  * which can.
  */
 function updateDeviceLauncher() {
+  if (!el.deviceCta || !el.linkOpenDevice) return;
   if (detectBundledBridge()) {
     el.deviceCta.hidden = true;
     return;
@@ -448,12 +449,16 @@ function updateDeviceLauncher() {
   el.deviceCta.hidden = false;
   const raw = el.inputHost.value.trim() || state.settings.host || "";
   const url = raw ? guiUrl(raw) : null;
+  if (el.linkOpenDeviceLabel) {
+    el.linkOpenDeviceLabel.textContent = url ? "Click here to open your PC" : "Click here to open the GUI";
+  }
   if (url) {
     el.linkOpenDevice.href = url;
-    el.deviceHelp.textContent = `Opens ${url} on this device — the bridge's own page, which is allowed to reach your PC.`;
+    el.deviceHelp.textContent = `This opens ${url} — the bridge's own page, which is allowed to reach your PC. Bookmark it.`;
   } else {
     el.linkOpenDevice.href = "#";
-    el.deviceHelp.textContent = "Enter the bridge address above, then tap to open its GUI on this device.";
+    el.deviceHelp.textContent =
+      "Paste the address the bridge printed into the form below, then click here to jump to the bridge's own page.";
   }
 }
 
@@ -462,7 +467,11 @@ function openOnDevice(event) {
   const url = raw ? guiUrl(raw) : null;
   if (!url) {
     event.preventDefault();
-    el.inputHost.focus();
+    // Nothing to open yet: send them down to the address field instead of failing.
+    el.deviceHelp.textContent =
+      "Paste the address the bridge printed into the form below, then click here to jump to the bridge's own page.";
+    el.inputHost.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.inputHost.focus({ preventScroll: true });
     showError("Enter the bridge address first", "It looks like 192.168.1.20:8770");
     return;
   }

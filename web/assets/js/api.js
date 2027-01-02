@@ -30,9 +30,11 @@ export function parseTarget(raw, pageProtocol, pageLocation) {
   if (portMatch) {
     host = portMatch[1];
     port = portMatch[2];
-  } else if (host === page.hostname && !page.port) {
-    // Read through a reverse proxy (nginx, a tunnel): the bridge sits behind
-    // the default port of this very host, so do not invent :8770.
+  } else if (explicit || (host === page.hostname && !page.port)) {
+    // No port typed: either the user wrote a full URL ("https://quiet-river-1234
+    // .trycloudflare.com", what --online prints) or this page is read through a
+    // reverse proxy. Both already serve the GUI on the scheme's default port, so
+    // do not invent :8770 - a tunnel never listens there.
     port = "";
   }
   if (!host) return null;
@@ -53,7 +55,7 @@ export function parseTarget(raw, pageProtocol, pageLocation) {
 
   return {
     host,
-    port: port || String(DEFAULT_PORT),
+    port,
     primary: build(preferred),
     alternate: build(alternate),
   };
