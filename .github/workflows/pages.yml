@@ -70,5 +70,19 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - id: deployment
+      # Pages has to be switched on once by the repository owner
+      # (Settings -> Pages -> Source: GitHub Actions). Until then this job
+      # reports a notice instead of failing the build.
+      - id: pages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh api "repos/${{ github.repository }}/pages" >/dev/null 2>&1; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=GitHub Pages is off::Enable Settings -> Pages -> Source: GitHub Actions to publish the web client. The bridge serves the same bundle on its own port either way."
+          fi
+      - if: steps.pages.outputs.enabled == 'true'
+        id: deployment
         uses: actions/deploy-pages@v4

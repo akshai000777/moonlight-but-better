@@ -5,6 +5,10 @@ on:
     branches: [ main ]
     paths-ignore:
       - '**.md'
+      # The web client and its bridge ship independently of the APK; the
+      # pages workflow handles that side.
+      - 'web/**'
+      - 'bridge/**'
   workflow_dispatch:
     inputs:
       publish_release:
