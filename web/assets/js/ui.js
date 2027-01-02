@@ -34,6 +34,7 @@ export const el = {
   btnFullscreenConnect: $("btn-fullscreen-connect"),
   deviceCta: $("device-cta"),
   linkOpenDevice: $("link-open-device"),
+  linkOpenDeviceLabel: document.querySelector("#link-open-device .btn-label"),
   deviceHelp: $("device-help"),
   btnDisconnect: $("btn-disconnect"),
   btnSettings: $("btn-settings"),

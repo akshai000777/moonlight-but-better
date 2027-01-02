@@ -1,5 +1,17 @@
 # Moonlight But Better
 
+<p align="center">
+  <a href="https://akshai000777.github.io/moonlight-but-better/" title="Open Moonlight Web in your browser">
+    <img src="docs/images/click-here.svg" alt="Click here to open Moonlight Web" width="500" height="64">
+  </a>
+</p>
+
+<p align="center">
+  <strong><a href="https://akshai000777.github.io/moonlight-but-better/">▶ Click here to open the web GUI</a></strong>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/akshai000777/moonlight-but-better/releases/latest">Download the APK</a>
+</p>
+
 An unofficial Android client fork of [Moonlight](https://github.com/moonlight-stream/moonlight-android)
 (GameStream / NVIDIA GameStream client), based on Moonlight Android **12.2**, now shipping the
 **AetherStream overlay UI** as version **18.0**.
@@ -57,11 +69,22 @@ npm start          # prints https://<pc-ip>:8770 and a 6-digit pairing code
 npm run demo       # no capture permissions needed: streams a test pattern
 ```
 
-**Hosting.** `.github/workflows/pages.yml` publishes `web/` to GitHub Pages (switch it on under
-Settings -> Pages -> Source: GitHub Actions). That hosted copy cannot open a `ws://` socket to a LAN
-address, so it doubles as a launcher: tap **Open the GUI on this device**, or use a link such as
-`?host=192.168.1.20:8770`, to jump to the bridge's own page - the same bundle - where the connection
-works.
+**Hosting.** `.github/workflows/pages.yml` publishes `web/` to GitHub Pages at
+<https://akshai000777.github.io/moonlight-but-better/> (switch Pages on under Settings -> Pages ->
+Source: GitHub Actions). The button at the top of this README goes straight there. That hosted copy
+cannot open a `ws://` socket to a LAN address, so it doubles as a launcher: paste the bridge address
+and tap **Click here to open your PC**, which lands on the bridge's own page - the same bundle - where
+the connection works.
+
+**One-tap link.** Append the address and the landing page redirects by itself, which is the quickest
+route from a phone or a bookmark:
+
+```
+https://akshai000777.github.io/moonlight-but-better/?host=192.168.1.20:8770
+```
+
+`?bridge=` and `#host=` are accepted too. The address is remembered, so the launcher fills itself in
+next time.
 
 **Online, from anywhere.** `npm start -- --online` puts the GUI on a public HTTPS URL through
 cloudflared, localtunnel or ngrok. The page recognises itself on that origin through `/health`, STUN

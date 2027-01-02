@@ -223,8 +223,42 @@ body.streaming .topbar { display: none; }
 .btn-launch:hover { border-color: rgba(56, 225, 255, 0.7); color: var(--primary); }
 .btn-launch .btn-icon { color: var(--primary); }
 
-.device-cta { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--glass-border); }
-.device-cta .field-help { margin-top: 10px; }
+/* The entry point for anyone arriving from GitHub: unmissable, above the fold. */
+.btn-xl {
+  min-height: 64px;
+  padding: 0 32px;
+  font-size: 17px;
+  border-radius: var(--r-pill);
+  letter-spacing: -0.01em;
+}
+
+.device-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: clamp(16px, 2.4vw, 32px);
+  flex-wrap: wrap;
+  margin: 0 0 clamp(16px, 2vw, 24px);
+  border-color: rgba(56, 225, 255, 0.32);
+  background:
+    radial-gradient(120% 160% at 0% 0%, rgba(56, 225, 255, 0.14), transparent 60%),
+    rgba(18, 22, 30, 0.72);
+}
+
+/* display:flex would otherwise beat the [hidden] attribute and leak the
+   launcher onto the bridge's own page. */
+.device-hero[hidden] { display: none; }
+
+.device-hero-copy { flex: 1 1 320px; min-width: 0; }
+.device-hero-copy .eyebrow { margin-bottom: 8px; }
+.device-hero-copy h2 { margin: 0 0 8px; font-size: clamp(20px, 2.4vw, 26px); letter-spacing: -0.02em; }
+.device-hero-copy .field-help { margin-top: 0; max-width: 54ch; }
+.device-hero .btn-xl { flex: 0 1 auto; }
+
+@media (max-width: 640px) {
+  .device-hero { flex-direction: column; align-items: stretch; }
+  .device-hero .btn-xl { width: 100%; }
+}
 
 .btn[aria-pressed="true"] {
   color: var(--primary);

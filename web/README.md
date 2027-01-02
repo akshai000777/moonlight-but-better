@@ -26,10 +26,11 @@ page.
 The hosted copy is a launcher as well as a client. Two ways to get a device
 straight into the GUI:
 
-1. **From the page** - type the bridge address and tap **Open the GUI on this
-   device**. It navigates to `https://<pc-ip>:8770/`, the bridge's own page, which
-   *is* allowed to reach your PC (a page served over HTTPS cannot open a `ws://`
-   socket to a LAN address).
+1. **From the page** - type the bridge address and tap the big **Click here to
+   open your PC** button at the top. It navigates to `https://<pc-ip>:8770/`, the
+   bridge's own page, which *is* allowed to reach your PC (a page served over
+   HTTPS cannot open a `ws://` socket to a LAN address). The button stands first
+   on the page precisely because that hand-off is the point of the hosted copy.
 2. **From a link** - `?host=` turns any URL into a one-tap launcher, so you can
    bookmark it or turn it into a QR code:
 
@@ -111,8 +112,9 @@ publishes `web/` to GitHub Pages on every push to `main`.
 ## Tests
 
 ```bash
-node web/test/address.test.mjs     # address parsing + launcher URL (11 cases)
+node web/test/address.test.mjs     # address parsing + launcher URL (13 cases)
 node web/test/fullscreen.test.mjs  # native API, iPhone fallback, events (18 cases)
+node web/test/launcher.test.mjs    # the click-here entry point, HTML + README
 ```
 
 Both run in CI before anything is published.

@@ -28,6 +28,10 @@ const launcherCases = [
   ["192.168.1.20:8770", pagesOrigin, "https://192.168.1.20:8770/"],
   ["192.168.1.20", pagesOrigin, "https://192.168.1.20:8770/"],
   ["http://pc:9000", pagesOrigin, "http://pc:9000/"],
+  // A full URL with no port already serves the GUI on its default port - this is
+  // what `--online` prints, and a tunnel never listens on 8770.
+  ["https://quiet-river-1234.trycloudflare.com", pagesOrigin, "https://quiet-river-1234.trycloudflare.com/"],
+  ["http://my-pc", pagesOrigin, "http://my-pc/"],
   ["", pagesOrigin, null],
   ["   ", pagesOrigin, null],
 ];
