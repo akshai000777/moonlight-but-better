@@ -8,6 +8,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.RectF;
 
 import android.view.MotionEvent;
 
@@ -40,33 +41,76 @@ public class DigitalButton extends VirtualControllerElement {
         };
     }
 
+    private int labelColor() {
+        return switch (elementId) {
+            case EID_A -> AetherTheme.SUCCESS;
+            case EID_B -> AetherTheme.DANGER;
+            case EID_X -> AetherTheme.PRIMARY;
+            case EID_Y -> AetherTheme.WARNING;
+            case EID_GDB -> AetherTheme.SUCCESS;
+            default -> AetherTheme.ON_SURFACE;
+        };
+    }
+
+    private final RectF shadowBounds = new RectF();
+
     @Override
     protected void onElementDraw(Canvas canvas) {
-        int width = getWidth();
-        int height = getHeight();
+        float width = getWidth();
+        float height = getHeight();
+        float centerX = width / 2.0f;
+        float centerY = height / 2.0f;
         float radius = Math.min(width, height) / 2.0f;
 
-        // Draw outer circular button background
+        // Frosted glass well behind the keycap
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(applyOpacity(0x55101419));
+        canvas.drawCircle(centerX, centerY, radius, paint);
+
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(getDefaultStrokeWidth() * 0.6f);
+        paint.setColor(applyOpacity(0x3DFFFFFF));
+        canvas.drawCircle(centerX, centerY, radius, paint);
+
+        // Convex keycap
+        float capRadius = radius * 0.84f;
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(isPressed ? getPressedColor() : getDefaultColor());
-        canvas.drawCircle(width / 2.0f, height / 2.0f, radius - 2, paint);
+        canvas.drawCircle(centerX, centerY, capRadius, paint);
 
-        // Draw button border
+        // Specular highlight (upper-left) gives the cap its convex look
+        paint.setColor(applyOpacity(isPressed ? 0x22FFFFFF : 0x38FFFFFF));
+        canvas.drawCircle(centerX - capRadius * 0.28f, centerY - capRadius * 0.32f,
+                capRadius * 0.48f, paint);
+
+        // Rim light
         paint.setStyle(Paint.Style.STROKE);
-        paint.setColor(applyOpacity(Color.WHITE));
-        paint.setStrokeWidth(getDefaultStrokeWidth());
-        canvas.drawCircle(width / 2.0f, height / 2.0f, radius - 2, paint);
+        paint.setStrokeWidth(getDefaultStrokeWidth() * (isPressed ? 1.6f : 0.8f));
+        paint.setColor(applyOpacity(isPressed ? AetherTheme.PRIMARY : 0x66FFFFFF));
+        canvas.drawCircle(centerX, centerY, capRadius, paint);
 
-        // Draw centered button text label
+        // Cyan underglow while held
+        if (isPressed) {
+            paint.setStrokeWidth(getDefaultStrokeWidth() * 2.4f);
+            paint.setColor(applyOpacity(0x5538E1FF));
+            canvas.drawCircle(centerX, centerY, capRadius * 1.04f, paint);
+        }
+
+        // Label
         String text = getButtonText();
         if (!text.isEmpty()) {
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(applyOpacity(Color.WHITE));
-            paint.setTextSize(radius * 0.8f);
+            paint.setColor(applyOpacity(labelColor()));
+            paint.setTypeface(AetherTheme.display());
             paint.setTextAlign(Paint.Align.CENTER);
-
+            paint.setTextSize(capRadius * 1.05f);
+            float maxWidth = capRadius * 1.55f;
+            while (paint.measureText(text) > maxWidth && paint.getTextSize() > 10f) {
+                paint.setTextSize(paint.getTextSize() * 0.9f);
+            }
             float yOffset = (paint.descent() + paint.ascent()) / 2;
-            canvas.drawText(text, width / 2.0f, (height / 2.0f) - yOffset, paint);
+            canvas.drawText(text, centerX, centerY - yOffset, paint);
+            paint.setTypeface(null);
         }
     }
 

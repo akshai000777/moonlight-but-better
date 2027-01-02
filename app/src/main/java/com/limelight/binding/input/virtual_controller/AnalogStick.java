@@ -52,17 +52,72 @@ public class AnalogStick extends VirtualControllerElement {
         float centerX = width / 2.0f;
         float centerY = height / 2.0f;
         float maxRadius = Math.min(width, height) / 2.0f;
+        if (maxRadius <= 0) {
+            return;
+        }
 
-        // Draw Outer Ring
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setColor(applyOpacity(Color.WHITE));
-        paint.setStrokeWidth(getDefaultStrokeWidth());
-        canvas.drawCircle(centerX, centerY, maxRadius - 4, paint);
-
-        // Draw Inner Stick Nub
+        // Recessed well
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(getDefaultColor());
-        canvas.drawCircle(centerX + stickX, centerY + stickY, maxRadius * 0.4f, paint);
+        paint.setColor(applyOpacity(0x4D101419));
+        canvas.drawCircle(centerX, centerY, maxRadius - 2, paint);
+
+        // Hairline rim
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(getDefaultStrokeWidth() * 0.7f);
+        paint.setColor(applyOpacity(0x3DFFFFFF));
+        canvas.drawCircle(centerX, centerY, maxRadius - 3, paint);
+
+        // Cyan RGB ring (brighter while the stick is deflected)
+        boolean deflected = Math.hypot(stickX, stickY) > maxRadius * 0.08f;
+        paint.setStrokeWidth(getDefaultStrokeWidth() * (deflected ? 1.3f : 0.9f));
+        paint.setColor(applyOpacity(deflected ? 0xCC38E1FF : 0x7738E1FF));
+        canvas.drawCircle(centerX, centerY, maxRadius - 3, paint);
+
+        if (deflected) {
+            paint.setStrokeWidth(getDefaultStrokeWidth() * 2.6f);
+            paint.setColor(applyOpacity(0x3338E1FF));
+            canvas.drawCircle(centerX, centerY, maxRadius - 3, paint);
+        }
+
+        // Outer deadzone ticks
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(getDefaultStrokeWidth() * 0.5f);
+        paint.setColor(applyOpacity(0x33FFFFFF));
+        float tickRadius = maxRadius * 0.78f;
+        for (int i = 0; i < 4; i++) {
+            double angle = Math.PI / 2 * i;
+            float x1 = centerX + (float) Math.cos(angle) * tickRadius;
+            float y1 = centerY + (float) Math.sin(angle) * tickRadius;
+            float x2 = centerX + (float) Math.cos(angle) * (maxRadius - 6);
+            float y2 = centerY + (float) Math.sin(angle) * (maxRadius - 6);
+            canvas.drawLine(x1, y1, x2, y2, paint);
+        }
+
+        // Sculpted dome thumb cap
+        float domeRadius = maxRadius * 0.52f;
+        float domeX = centerX + stickX * 0.82f;
+        float domeY = centerY + stickY * 0.82f;
+
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(applyOpacity(0x88000000));
+        canvas.drawCircle(domeX, domeY + domeRadius * 0.12f, domeRadius, paint);
+
+        paint.setColor(applyOpacity(normalColor));
+        canvas.drawCircle(domeX, domeY, domeRadius, paint);
+
+        // Specular top light
+        paint.setColor(applyOpacity(0x33FFFFFF));
+        canvas.drawCircle(domeX - domeRadius * 0.26f, domeY - domeRadius * 0.30f,
+                domeRadius * 0.52f, paint);
+
+        // Concave textured centre
+        paint.setColor(applyOpacity(0x66101419));
+        canvas.drawCircle(domeX, domeY, domeRadius * 0.52f, paint);
+
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(getDefaultStrokeWidth() * 0.6f);
+        paint.setColor(applyOpacity(0x55FFFFFF));
+        canvas.drawCircle(domeX, domeY, domeRadius, paint);
     }
 
     @Override

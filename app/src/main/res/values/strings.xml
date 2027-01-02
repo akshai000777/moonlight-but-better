@@ -305,4 +305,26 @@
     <string name="analogscroll_none">None (both sticks move the mouse)</string>
     <string name="analogscroll_right">Right analog stick</string>
     <string name="analogscroll_left">Left analog stick</string>
+
+    <string name="category_aether_overlay">Aether overlay</string>
+    <string name="title_aether_overlay_enabled">Glass overlay UI</string>
+    <string name="summary_aether_overlay_enabled">Frosted mode dock with Control, Keyboard and 3D Pad modes</string>
+    <string name="title_aether_haptics">Haptic feedback</string>
+    <string name="summary_aether_haptics">Tactile tick on every overlay press</string>
+    <string name="title_aether_keyboard_enabled">Keyboard Mode</string>
+    <string name="summary_aether_keyboard_enabled">Skeuomorphic keyboard deck that types on the host PC</string>
+    <string name="title_aether_keyboard_size">Keyboard deck size</string>
+    <string name="summary_aether_keyboard_size">How much of the screen width the deck covers</string>
+    <string name="title_aether_keyboard_theme">Keyboard finish</string>
+    <string name="summary_aether_keyboard_theme">Hardware finish of the keyboard deck</string>
+    <string name="title_aether_keyboard_sticky">Sticky modifiers</string>
+    <string name="summary_aether_keyboard_sticky">Latch Ctrl, Shift, Alt and Win like a real keyboard</string>
+    <string name="title_aether_controller_enabled">3D Controller Mode</string>
+    <string name="summary_aether_controller_enabled">Photoreal interactive gamepad that replaces the flat overlay</string>
+    <string name="title_aether_controller_mode">3D pad layout</string>
+    <string name="summary_aether_controller_mode">Layout the 3D controller opens with</string>
+    <string name="title_aether_controller_skin">3D controller finish</string>
+    <string name="summary_aether_controller_skin">Body finish of the 3D controller</string>
+    <string name="title_aether_controller_scale">3D controller size</string>
+    <string name="summary_aether_controller_scale">Scale of the 3D controller on screen</string>
 </resources>
