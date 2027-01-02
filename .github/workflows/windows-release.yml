@@ -97,41 +97,55 @@ jobs:
           # Runs the real staged node.exe against the real staged ffmpeg.exe, with
           # no npm anywhere: if this passes, a clean Windows 11 box will work.
           #
-          # The assertion is deliberately narrow - "the bundled ffmpeg is found and
-          # can open an encoder" - because --doctor's exit code also folds in the
-          # state of the runner's firewall and port 8770, which are not what this
-          # step is about. Everything it saw is printed either way.
-          $ffmpeg = "out/stage/ffmpeg.exe"
-          $env:FFMPEG_PATH = (Resolve-Path $ffmpeg).Path
-          Write-Host "FFMPEG_PATH=$env:FFMPEG_PATH"
-          Write-Host "staged ffmpeg: $((Get-Item $ffmpeg).Length) bytes"
-
-          # Does the binary itself run? A shared build would need DLLs next to it,
-          # and that error does not come back through node's spawnSync.
-          $direct = (& $ffmpeg -hide_banner -version 2>&1 | Out-String)
-          $directCode = $LASTEXITCODE
-          Write-Host "direct ffmpeg -version exit: $directCode"
-          Write-Host $direct
-
-          $doctor = (& "out/stage/node.exe" "out/stage/bridge/bin/moonlight-web.js" --doctor 2>&1 | Out-String)
-          $code = $LASTEXITCODE
-          Write-Host $doctor
-          Write-Host "doctor exit code: $code"
-
-          $problems = @()
-          if ($directCode -ne 0) { $problems += "the staged ffmpeg.exe does not run on its own (exit $directCode)" }
-          if ($doctor -match "ffmpeg\s+not found") { $problems += "the check could not use the staged ffmpeg" }
-          if ($doctor -notmatch "Encoder\s+\S") { $problems += "no encoder was chosen" }
-
-          if ($problems.Count -gt 0) {
-            # One line, everything, so the reason survives in the check annotation
-            # even where the job log cannot be downloaded (restricted networks).
-            $one = ($direct -split "\r?\n" | Select-Object -First 3) -join " // "
-            $two = ($doctor -split "\r?\n") -join " // "
-            Write-Host "::error title=Staged bundle failed::$($problems -join '; ') ## ffmpeg: $one ## doctor: $two"
-            throw ($problems -join "; ")
+          # Everything is inside try/catch and every failure is reported as one
+          # ::error line with the output inline. Job logs cannot always be
+          # downloaded (restricted networks, proxy blocks on the log blob host),
+          # and an annotation is then the only evidence of what went wrong.
+          $ErrorActionPreference = "Stop"
+          function Emit($message) {
+            $flat = ($message -replace "`r?`n", " // ")
+            Write-Host "::error title=Staged bundle failed::$flat"
           }
-          Write-Host "staged bundle can encode."
+
+          $doctor = ""
+          $direct = ""
+          try {
+            $ffmpeg = "out/stage/ffmpeg.exe"
+            if (-not (Test-Path $ffmpeg)) { throw "the staged ffmpeg.exe does not exist" }
+            $env:FFMPEG_PATH = (Resolve-Path $ffmpeg).Path
+            Write-Host "FFMPEG_PATH=$env:FFMPEG_PATH"
+            Write-Host "staged ffmpeg: $((Get-Item $ffmpeg).Length) bytes"
+
+            # Does the binary itself run? A shared build would need DLLs beside
+            # it, and that error does not come back through node's spawnSync.
+            $direct = (& $ffmpeg -hide_banner -version 2>&1 | Out-String)
+            $directCode = $LASTEXITCODE
+            Write-Host "direct ffmpeg -version exit: $directCode"
+            Write-Host $direct
+
+            $doctor = (& "out/stage/node.exe" "out/stage/bridge/bin/moonlight-web.js" --doctor 2>&1 | Out-String)
+            $code = $LASTEXITCODE
+            Write-Host $doctor
+            Write-Host "doctor exit code: $code"
+
+            $problems = @()
+            if ($directCode -ne 0) { $problems += "the staged ffmpeg.exe does not run on its own (exit $directCode)" }
+            if ($doctor -match "ffmpeg\s+not found") { $problems += "the check could not use the staged ffmpeg" }
+            if ($doctor -notmatch "Encoder\s+\S") { $problems += "no encoder was chosen" }
+
+            if ($problems.Count -gt 0) {
+              Emit("$($problems -join '; ') ## ffmpeg: $(($direct -split "`r?`n" | Select-Object -First 2) -join ' // ') ## doctor: $doctor")
+              throw ($problems -join "; ")
+            }
+            Write-Host "staged bundle can encode."
+          } catch {
+            # A thrown assertion above has already been emitted; anything else has
+            # not, and that is exactly the case worth reporting.
+            if ($_.Exception.Message -notmatch "^(the staged|the check|no encoder)") {
+              Emit("$($_.Exception.Message) ## doctor: $doctor ## ffmpeg: $direct")
+            }
+            exit 1
+          }
 
       - name: Serve the staged client once
         shell: pwsh
