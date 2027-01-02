@@ -40,6 +40,11 @@ const state = {
   trackReceived: false,
   bytesReceived: 0,
   settleVeil: null,
+  adoptTracks: null,
+  codecOverride: null,
+  stallTimer: null,
+  stallRetried: false,
+  stallFellBack: false,
 };
 
 /* --------------------------------------------------------------- settings */
@@ -178,6 +183,8 @@ async function connect(event) {
 
   const client = new BridgeClient();
   state.client = client;
+  state.stallRetried = false;
+  state.stallFellBack = false;
   client.onClose = (event) => {
     if (state.client !== client) return;
     endSession(event.reason || "The bridge closed the connection");
@@ -207,7 +214,7 @@ async function connect(event) {
         height: settings.height,
         fps: settings.fps,
         bitrateKbps: settings.bitrateKbps,
-        codec: settings.codec,
+        codec: state.codecOverride || settings.codec,
         audio: settings.audio,
       },
     });
@@ -289,6 +296,22 @@ async function connect(event) {
       },
     });
     state.rtc = pc;
+    // `ontrack` is the documented path, and a peer that never fires it leaves a
+    // black stage with the bitrate climbing in the HUD. The receiving track
+    // exists regardless - it is on the transceiver - so fall back to it.
+    const adoptReceivers = () => {
+      if (state.trackReceived) return;
+      const receivers = pc.getReceivers?.() || [];
+      const tracks = receivers.map((receiver) => receiver.track).filter(Boolean);
+      if (!tracks.length) return;
+      for (const track of tracks) stream.addTrack(track);
+      if (el.remote.srcObject !== stream) el.remote.srcObject = stream;
+      state.trackReceived = true;
+      startPlayback();
+      settleVeil();
+    };
+    state.adoptTracks = adoptReceivers;
+    setTimeout(adoptReceivers, 2500);
     // Safari can leave `connectionState` behind while ICE is already up, so both
     // events re-run the same decision.
     pc.addEventListener?.("iceconnectionstatechange", settleVeil);
@@ -324,6 +347,12 @@ async function connect(event) {
     }
     startStats();
     startStageIdleTimer();
+    watchForStall();
+    // The override did its job once this session started; a later reconnect goes
+    // back to the saved preference.
+    setTimeout(() => {
+      state.codecOverride = null;
+    }, 1000);
   } catch (error) {
     state.client = null;
     client.close();
@@ -354,6 +383,51 @@ async function connect(event) {
   } finally {
     busy(false);
   }
+}
+
+/**
+ * "Black stage, healthy bitrate" is the one failure the HUD cannot explain on
+ * its own. Watch for it, retry playback inside a real tap, and - if that does
+ * nothing - reconnect once asking for VP8 instead of H.264, which some WebKit
+ * builds decode when they refuse the H.264 stream they were offered.
+ */
+function watchForStall() {
+  clearInterval(state.stallTimer);
+  const started = Date.now();
+  state.stallTimer = setInterval(() => {
+    if (!state.rtc) return clearInterval(state.stallTimer);
+    const player = el.remote.srcObject ? (el.remote.paused ? "paused" : el.remote.videoWidth ? "playing" : "waiting") : "no-source";
+    if (player === "playing") {
+      clearInterval(state.stallTimer);
+      state.stallRetried = false;
+      return;
+    }
+    // Give the stream a few seconds before calling it a stall.
+    if (Date.now() - started < 4000) return;
+    if (state.bytesReceived < 50000 && player !== "paused") return;
+
+    if (player === "no-source") {
+      state.adoptTracks?.();
+      return;
+    }
+
+    if (!state.stallRetried) {
+      state.stallRetried = true;
+      toast("The phone is receiving video but not drawing it — starting playback", "info", 6000);
+      el.remote.play?.().catch(() => {});
+      return;
+    }
+
+    // Still nothing. Ask for VP8 once.
+    if (!state.stallFellBack && state.settings.codec !== "vp8") {
+      state.stallFellBack = true;
+      // One retry, on VP8, without touching the saved preference.
+      state.codecOverride = "vp8";
+      toast("H.264 is not decoding here — reconnecting with VP8", "error", 7000);
+      endSession("");
+      setTimeout(() => connect(), 600);
+    }
+  }, 1500);
 }
 
 function startPlayback() {
@@ -449,6 +523,9 @@ function endSession(reason) {
   state.trackReceived = false;
   state.bytesReceived = 0;
   state.settleVeil = null;
+  state.adoptTracks = null;
+  clearInterval(state.stallTimer);
+  state.stallTimer = null;
   state.stats?.stop();
   state.stats = null;
   state.input?.dispose();

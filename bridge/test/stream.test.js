@@ -49,6 +49,39 @@ function waitFor(check, { timeout = TIMEOUT_MS, interval = 50, label = "conditio
   });
 }
 
+/**
+ * Turn an RTP payload into H.264 NAL units: single NAL, STAP-A aggregate, or a
+ * FU-A fragment reassembled. The browser has to do exactly this, so a test that
+ * only counts packets is not testing the thing that fails.
+ */
+function depacketize(payload) {
+  const out = [];
+  if (!payload || payload.length < 1) return out;
+  const type = payload[0] & 0x1f;
+  if (type === 24) {
+    // STAP-A: repeated [2-byte length][NAL].
+    let offset = 1;
+    while (offset + 2 <= payload.length) {
+      const length = payload.readUInt16BE(offset);
+      offset += 2;
+      if (offset + length > payload.length) break;
+      out.push(payload.subarray(offset, offset + length));
+      offset += length;
+    }
+    return out;
+  }
+  if (type === 28 && payload.length > 2) {
+    // FU-A: only the start fragment carries the NAL header.
+    if (payload[1] & 0x80) {
+      const header = (payload[0] & 0xe0) | (payload[1] & 0x1f);
+      out.push(Buffer.concat([Buffer.from([header]), payload.subarray(2)]));
+    }
+    return out;
+  }
+  out.push(payload);
+  return out;
+}
+
 /** One signalling conversation with the bridge, mirroring web/assets/js/api.js. */
 function openSocket(port) {
   const WebSocket = require("ws");
@@ -154,12 +187,20 @@ async function runSession({ iceLite }) {
     let firstTrackAt = 0;
     // `onTrack` hands over an event whose `track` carries the media; the
     // payload counters hang off the track, not the event.
+    const nalTypes = new Set();
+    let spsProfile = null;
     pc.onTrack.subscribe((event) => {
       firstTrackAt = Date.now();
       const track = event?.track || event;
       track?.onReceiveRtp?.subscribe?.((packet) => {
         packets += 1;
         bytes += packet?.payload?.length || 0;
+        for (const nal of depacketize(packet?.payload)) {
+          const type = nal[0] & 0x1f;
+          nalTypes.add(type);
+          // SPS: NAL header byte, then profile_idc.
+          if (type === 7 && spsProfile === null && nal.length > 1) spsProfile = nal[1];
+        }
       });
     });
 
@@ -171,9 +212,17 @@ async function runSession({ iceLite }) {
 
     await waitFor(() => pc.connectionState === "connected", { label: `peer connection (ice-lite=${iceLite})` });
     await waitFor(() => packets > 0, { label: "H.264 RTP from ffmpeg", timeout: 20000 });
+    // A viewer joins mid-GOP, so the stream has to deliver something decodable
+    // soon: parameter sets and an IDR, not just the tail of a P-frame run.
+    await waitFor(() => nalTypes.has(5) && nalTypes.has(7) && nalTypes.has(8), {
+      label: "an IDR with SPS/PPS in band",
+      timeout: 12000,
+    });
 
     return {
       state: pc.connectionState,
+      nalTypes,
+      spsProfile,
       candidates: candidateLines.length,
       packets,
       bytes,
@@ -198,6 +247,7 @@ async function runSession({ iceLite }) {
   // The escape hatch, so `--no-ice-lite` is not an untested code path.
   results.push(await runSession({ iceLite: false }));
 
+  let checks = 0;
   for (const [index, result] of results.entries()) {
     const mode = index === 0 ? "ice-lite" : "full ice";
     assert.strictEqual(result.state, "connected", `${mode}: peer should connect`);
@@ -206,8 +256,19 @@ async function runSession({ iceLite }) {
     process.stdout.write(
       `  ok    ${mode}: connected, ${result.candidates} candidate(s), ${result.packets} RTP packet(s)\n`,
     );
+    checks += 4;
+
+    // What arrives has to be decodable, not merely present: a browser that gets
+    // RTP but no parameter sets draws a black stage while its bitrate climbs.
+    assert.ok(result.nalTypes.has(7) && result.nalTypes.has(8), `${mode}: SPS and PPS must be in band (saw ${[...result.nalTypes].join(",")})`);
+    assert.ok(result.nalTypes.has(5), `${mode}: an IDR slice must arrive`);
+    process.stdout.write(`  ok    ${mode}: SPS + PPS + IDR in band\n`);
+    // profile_idc 0x42 = Constrained Baseline, which is what the SDP advertises.
+    assert.strictEqual(result.spsProfile, 0x42, `${mode}: SPS profile 0x${(result.spsProfile || 0).toString(16)} should match profile-level-id 42e02a`);
+    process.stdout.write(`  ok    ${mode}: bitstream profile matches the fmtp (0x42 baseline)\n`);
+    checks += 2;
   }
-  process.stdout.write("\n2/2 stream checks passed\n");
+  process.stdout.write(`\n${checks}/${checks} stream checks passed\n`);
 })().catch((error) => {
   process.stderr.write(`\nstream test failed: ${error.stack || error.message}\n`);
   process.exit(1);

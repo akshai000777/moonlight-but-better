@@ -3,6 +3,25 @@
 
 import { readInboundStats } from "./rtc.js";
 
+/**
+ * One word for the HUD describing the <video> element, because "black stage"
+ * has three different causes and the numbers alone cannot tell them apart:
+ *
+ *  - `no-source`  the element never got a MediaStream: `ontrack` did not fire.
+ *  - `paused`     it has a stream and playback was refused (iOS blocks autoplay
+ *                 outside a gesture), so nothing is ever drawn.
+ *  - `waiting`    it is playing but the decoder has produced no frame yet.
+ *  - `playing`    frames are being drawn.
+ */
+export function describePlayer(video) {
+  if (!video) return "no-video";
+  if (!video.srcObject) return "no-source";
+  if (video.paused) return "paused";
+  if (video.readyState < 2) return "waiting";
+  if (!video.videoWidth) return "no-frames";
+  return "playing";
+}
+
 export class StatsMonitor {
   constructor({ video, getPc, getChannel, onUpdate, intervalMs = 1000 }) {
     this.video = video;
@@ -93,6 +112,7 @@ export class StatsMonitor {
     this.onUpdate?.({
       fps,
       kbps,
+      player: describePlayer(video),
       // The page needs this to know whether media is really arriving, whatever
       // the connection-state fields say.
       bytes,

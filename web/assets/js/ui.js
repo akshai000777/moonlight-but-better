@@ -24,6 +24,7 @@ export const el = {
   hudKbps: $("hud-kbps"),
   hudRtt: $("hud-rtt"),
   hudMode: $("hud-mode"),
+  hudPlayer: $("hud-player"),
   hudDrop: $("hud-drop"),
   stageBar: $("stage-bar"),
   stageTitle: $("stage-title"),
@@ -109,7 +110,8 @@ export function setHudVisible(on) {
   el.btnHud.setAttribute("aria-pressed", String(on));
 }
 
-export function setHudValues({ fps, kbps, rtt, width, height, codec, dropped }) {
+export function setHudValues({ fps, kbps, rtt, width, height, codec, dropped, player }) {
+  if (player !== undefined) el.hudPlayer.textContent = player;
   if (fps !== undefined) el.hudFps.textContent = `${fps}`;
   if (kbps !== undefined) el.hudKbps.textContent = kbps === null ? "–" : `${(kbps / 1000).toFixed(1)} Mbps`;
   if (rtt !== undefined) el.hudRtt.textContent = rtt === null ? "–" : `${rtt} ms`;

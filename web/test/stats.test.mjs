@@ -7,7 +7,7 @@
 // No DOM here: StatsMonitor touches the video element through four members, so
 // a plain object is enough.
 
-import { StatsMonitor } from "../assets/js/stats.js";
+import { StatsMonitor, describePlayer } from "../assets/js/stats.js";
 
 let passed = 0;
 const failures = [];
@@ -92,6 +92,16 @@ async function measure(video, firstFrames, secondFrames) {
   monitor.stop();
   check("requestVideoFrameCallback is preferred when available", callbacks > 0);
   check("...and its frame count is reported", updates.at(-1)?.fps === 30, String(updates.at(-1)?.fps));
+}
+
+// The HUD's Player tile: "black stage" has three different causes and the
+// bitrate tells them apart from none of them.
+{
+  check("no element", describePlayer(null) === "no-video");
+  check("nothing was ever attached", describePlayer({ srcObject: null }) === "no-source");
+  check("attached but refused", describePlayer({ srcObject: {}, paused: true }) === "paused");
+  check("playing, decoder silent", describePlayer({ srcObject: {}, paused: false, readyState: 4, videoWidth: 0 }) === "no-frames");
+  check("playing with a picture", describePlayer({ srcObject: {}, paused: false, readyState: 4, videoWidth: 1920 }) === "playing");
 }
 
 if (failures.length) {
