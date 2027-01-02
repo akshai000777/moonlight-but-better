@@ -2,7 +2,7 @@
 
 import { BridgeClient, parseTarget, guiUrl } from "./api.js";
 import { answerOffer } from "./rtc.js";
-import { describeMediaFailure, describeMediaState } from "./diagnose.js";
+import { describeMediaFailure, describeMediaState, shouldShowVeil } from "./diagnose.js";
 import { InputRouter } from "./input.js";
 import { StatsMonitor } from "./stats.js";
 import { loadSettings, saveSettings, rememberTarget } from "./store.js";
@@ -37,6 +37,9 @@ const state = {
   publicUrl: null,
   bundledHost: null,
   watchdog: null,
+  trackReceived: false,
+  bytesReceived: 0,
+  settleVeil: null,
 };
 
 /* --------------------------------------------------------------- settings */
@@ -224,6 +227,32 @@ async function connect(event) {
       clearTimeout(watchdog);
       watchdog = null;
     };
+
+    // One place decides whether the overlay is up, and it re-decides on every
+    // piece of evidence: a peer-connection event, an ICE event, a delivered
+    // track, or a stats sample showing bytes. Depending on any single one of
+    // them is how a live stream ended up behind a spinner.
+    state.trackReceived = false;
+    state.bytesReceived = 0;
+    const settleVeil = () => {
+      const visible = shouldShowVeil({
+        ice: state.rtc?.iceConnectionState,
+        connection: state.rtc?.connectionState,
+        bytesReceived: state.bytesReceived,
+        trackReceived: state.trackReceived,
+      });
+      if (!visible) {
+        clearWatchdog();
+        veil(false);
+        setStatus("live", "Live");
+      } else if (!el.screenSession.hidden) {
+        veil(true, "Negotiating video…");
+      }
+      return !visible;
+    };
+    // The stats tick is the only thing that sees arriving bytes, and bytes are
+    // what prove the stream is up when every state field lags.
+    state.settleVeil = settleVeil;
     const failNegotiation = () => {
       clearWatchdog();
       const advice = describeMediaFailure({
@@ -241,7 +270,9 @@ async function connect(event) {
       onTrack: (track) => {
         stream.addTrack(track);
         if (el.remote.srcObject !== stream) el.remote.srcObject = stream;
+        state.trackReceived = true;
         startPlayback();
+        settleVeil();
       },
       onDataChannel: (channel) => {
         state.channel = channel;
@@ -249,23 +280,29 @@ async function connect(event) {
         channel.addEventListener("open", () => attachInput());
       },
       onConnectionState: (connectionState) => {
-        if (connectionState === "connecting" || connectionState === "new") {
-          veil(true, "Negotiating video…");
-        }
         if (connectionState === "disconnected") setStatus("connecting", "Reconnecting");
-        if (connectionState === "connected") {
-          clearWatchdog();
-          setStatus("live", "Live");
-          veil(false);
-        }
         if (connectionState === "failed") {
           failNegotiation();
+          return;
         }
+        settleVeil();
       },
     });
     state.rtc = pc;
+    // Safari can leave `connectionState` behind while ICE is already up, so both
+    // events re-run the same decision.
+    pc.addEventListener?.("iceconnectionstatechange", settleVeil);
+    pc.oniceconnectionstatechange = settleVeil;
+    settleVeil();
     watchdog = setTimeout(() => {
-      if (state.rtc?.connectionState === "connected") return;
+      // Evidence wins over the timeout: a session receiving media is not stuck,
+      // whatever the state fields claim.
+      if (!shouldShowVeil({
+        ice: state.rtc?.iceConnectionState,
+        connection: state.rtc?.connectionState,
+        bytesReceived: state.bytesReceived,
+        trackReceived: state.trackReceived,
+      })) return;
       failNegotiation();
     }, 15000);
     state.watchdog = watchdog;
@@ -373,6 +410,8 @@ function startStats() {
     getChannel: () => state.channel,
     onUpdate: (values) => {
       setHudValues({ ...values, codec: state.info?.codec });
+      state.bytesReceived = values.bytes || state.bytesReceived;
+      state.settleVeil?.();
       // A live session can decay into a stalled one without any event firing on
       // older iOS. Reflect the media state rather than leaving a "Live" pill on
       // a frozen picture.
@@ -407,6 +446,9 @@ function startStageIdleTimer() {
 function endSession(reason) {
   clearTimeout(state.watchdog);
   state.watchdog = null;
+  state.trackReceived = false;
+  state.bytesReceived = 0;
+  state.settleVeil = null;
   state.stats?.stop();
   state.stats = null;
   state.input?.dispose();
@@ -551,6 +593,13 @@ function wireSessionControls() {
 
   el.stage.addEventListener("click", (event) => {
     if (event.target.closest("button")) return;
+    // iOS will only start media from inside a gesture, and `ontrack` is not one:
+    // if playback was refused the stage is black with a live bitrate in the HUD
+    // and no way in. A tap is the gesture, and it must not also grab the pointer.
+    if (el.remote.paused) {
+      el.remote.play().catch(() => {});
+      return;
+    }
     state.input?.capture();
   });
 

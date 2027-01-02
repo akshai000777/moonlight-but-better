@@ -46,6 +46,9 @@ jobs:
           node web/test/address.test.mjs
           node web/test/fullscreen.test.mjs
           node web/test/launcher.test.mjs
+          node web/test/diagnose.test.mjs
+          node web/test/hidden.test.mjs
+          node web/test/stats.test.mjs
       - name: Bridge unit tests
         run: node bridge/test/tunnel.test.js
       - name: Install bridge dependencies

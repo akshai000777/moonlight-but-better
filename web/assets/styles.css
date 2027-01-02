@@ -33,6 +33,15 @@
 
 * { box-sizing: border-box; }
 
+/* The one display switch this app uses is the `hidden` attribute, and any
+   `display:` declared on a class beats the UA sheet's `[hidden] { display: none }`.
+   `.stage-veil` (display: grid) proved that: the "Negotiating video…" overlay
+   stayed on top of a session that was already streaming - 15 Mbps arriving at
+   the phone, hidden behind a spinner that could never be dismissed. Keep this
+   rule: it is cheaper than the two specific guards further down, and it means a
+   new overlay cannot reintroduce the bug. */
+[hidden] { display: none !important; }
+
 html,
 body {
   margin: 0;
@@ -245,8 +254,8 @@ body.streaming .topbar { display: none; }
     rgba(18, 22, 30, 0.72);
 }
 
-/* display:flex would otherwise beat the [hidden] attribute and leak the
-   launcher onto the bridge's own page. */
+/* Redundant now that [hidden] is global above, and kept because it documents
+   the case: display:flex on a class leaks a hidden element. */
 .device-hero[hidden] { display: none; }
 
 .device-hero-copy { flex: 1 1 320px; min-width: 0; }
