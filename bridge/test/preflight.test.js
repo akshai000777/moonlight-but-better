@@ -45,7 +45,11 @@ function check(name, ok, detail = "") {
  * A fake process runner. `encode` maps an encoder name to either true (works)
  * or the stderr ffmpeg would print when it refuses.
  */
-function fakeRun({ version = "FAKE-1.0", compiled = ["h264_nvenc", "libx264"], encode = {}, devices = "", firewall = "present", tailscale = null } = {}) {
+// A real ffmpeg lists dozens of encoders; the check ignores a listing that is
+// suspiciously short, so the fake has to look like the real thing.
+const FILLERS = ["a64multi", "a64multi5", "amv", "asv1", "asv2", "avrp", "avui", "bmp", "cinepak", "cljr", "dnxhd", "dvvideo"];
+
+function fakeRun({ version = "FAKE-1.0", compiled = ["h264_nvenc", "libx264"], encode = {}, devices = "", firewall = "present", tailscale = null, caps = "V.....", rawEncoders = null } = {}) {
   const calls = [];
   const run = (cmd, args) => {
     calls.push({ cmd, args: [...args], line: `${cmd} ${args.join(" ")}` });
@@ -59,7 +63,18 @@ function fakeRun({ version = "FAKE-1.0", compiled = ["h264_nvenc", "libx264"], e
       return `ffmpeg version ${version} Copyright (c) the FFmpeg developers\n`;
     }
     if (args.includes("-encoders")) {
-      return compiled.map((name) => ` V..... ${name}              fake h264 encoder`).join("\n");
+      if (rawEncoders !== null) return rawEncoders;
+      const legend = [
+        "Encoders:",
+        ` ${caps} = Video`,
+        " A..... = Audio",
+        " S..... = Subtitle",
+        " .F.... = Frame-level multithreading",
+        " ..S... = Slice-level multithreading",
+        " ------",
+      ].join("\n");
+      const rows = [...compiled, ...FILLERS].map((name) => ` ${caps} ${name}              fake h264 encoder (codec h264)`);
+      return `${legend}\n${rows.join("\n")}`;
     }
     if (args.includes("-list_devices")) {
       throw Object.assign(new Error("list devices"), { stdout: "", stderr: devices });
@@ -175,6 +190,46 @@ async function main() {
     check("no ffmpeg -> no encoder", result.encoder.chosen === null);
     check("no ffmpeg -> not ok", result.ok === false);
     check("no ffmpeg -> install fix", result.fixes.some((fix) => fix.id === "ffmpeg"));
+
+    // "not found" must say *why* each candidate was rejected, or a mistyped
+    // FFMPEG_PATH looks exactly like ffmpeg being absent.
+    const lines = formatReport(result).join("\n");
+    check("the report names the rejected candidate", lines.includes("/fake/ffmpeg"));
+    check("...and its source", /\(bundled\)/.test(lines));
+    check("...and the reason", /not executable/.test(lines), lines.split("\n").slice(0, 6).join(" | "));
+  }
+
+  /* ------------------------------------------------ the -encoders listing */
+  {
+    // Current ffmpeg builds use a wider capability column than the six
+    // characters the parser used to assume. Getting this wrong made every
+    // encoder look absent, which silently disabled hardware encoding.
+    const run = fakeRun({ caps: "V....D.", encode: { h264_nvenc: true } });
+    const result = await report({ run });
+    check("a wider capability column still parses", result.encoder.chosen === "h264_nvenc", String(result.encoder.chosen));
+    check("...and does not claim NVENC is missing", !/not compiled in/.test(JSON.stringify(result.ffmpeg.hardwareFailures)));
+
+    // Legend lines must never be mistaken for encoders.
+    const legendOnly = fakeRun({
+      rawEncoders: ["Encoders:", " V..... = Video", " A..... = Audio", " S..... = Subtitle"].join("\n"),
+      encode: { libx264: true },
+    });
+    const second = await report({ run: legendOnly });
+    check("legend-only output does not stop the probe", second.encoder.chosen === "h264_nvenc", String(second.encoder.chosen));
+
+    // And a listing that parses to almost nothing must be ignored, not trusted.
+    const junk = fakeRun({
+      rawEncoders: "nonsense",
+      encode: {
+        h264_nvenc: "Cannot load nvcuda.dll",
+        h264_qsv: "Error initializing output stream",
+        h264_amf: "No compatible hardware",
+        h264_videotoolbox: "not compiled in",
+        libx264: true,
+      },
+    });
+    const third = await report({ run: junk });
+    check("an untrustworthy listing is ignored", third.encoder.chosen === "libx264", String(third.encoder.chosen));
   }
 
   /* ------------------------------------------------------- windows audio */

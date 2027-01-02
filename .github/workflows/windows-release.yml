@@ -1,0 +1,200 @@
+name: Windows 11 installer
+
+# Packages the bridge as one self-contained .exe: node.exe, a current ffmpeg,
+# the bridge and the web client. No Node, ffmpeg, npm or build tools needed on
+# the machine that installs it.
+#
+# Runs on a pull request that touches windows/ so the packaging is validated
+# before merge; publishes the .exe as a release asset when a v* tag is pushed.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "windows/**"
+      - ".github/workflows/windows-release.yml"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-installer
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Package and compile
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: bridge/package-lock.json
+
+      - name: Read the bridge version
+        id: version
+        shell: pwsh
+        run: |
+          $version = (Get-Content bridge/package.json -Raw | ConvertFrom-Json).version
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "bridge version: $version"
+
+      - name: Production dependencies only
+        shell: pwsh
+        run: |
+          # --omit=optional drops @ffmpeg-installer: the bundle ships its own,
+          # current ffmpeg, which is the whole point (NVENC on a modern driver).
+          npm ci --omit=dev --omit=optional --prefix bridge
+          if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
+
+      - name: Stage the bundle
+        shell: pwsh
+        run: |
+          $stage = "out/stage"
+          New-Item -ItemType Directory -Force -Path $stage, "$stage/bridge", "out/windows" | Out-Null
+
+          # Node runtime: the runner's own node.exe is the standalone binary from
+          # the official win-x64 archive, so it can be shipped as-is.
+          $node = (Get-Command node).Source
+          Copy-Item $node "$stage/node.exe"
+          Write-Host "node: $node ($(& $node -v))"
+
+          # ffmpeg: current GPL build, so h264_nvenc and libx264 are both present
+          # and the encoder flags the bridge passes are actually understood.
+          $zip = "out/ffmpeg.zip"
+          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile $zip
+          Expand-Archive $zip -DestinationPath "out/ffmpeg" -Force
+          $ffmpeg = Get-ChildItem "out/ffmpeg" -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ffmpeg) { throw "ffmpeg.exe not found in the archive" }
+          Copy-Item $ffmpeg.FullName "$stage/ffmpeg.exe"
+          $ffprobe = Get-ChildItem $ffmpeg.DirectoryName -Filter ffprobe.exe | Select-Object -First 1
+          if ($ffprobe) { Copy-Item $ffprobe.FullName "$stage/ffprobe.exe" }
+          Write-Host "ffmpeg: $($ffmpeg.FullName)"
+
+          # The bridge and the web client it serves (server.js resolves ../web).
+          Copy-Item bridge/bin   -Destination "$stage/bridge" -Recurse
+          Copy-Item bridge/src   -Destination "$stage/bridge" -Recurse
+          Copy-Item bridge/package.json -Destination "$stage/bridge"
+          Copy-Item bridge/node_modules -Destination "$stage/bridge/node_modules" -Recurse
+          Copy-Item web -Destination "$stage/web" -Recurse
+          Remove-Item "$stage/web/test" -Recurse -Force -ErrorAction SilentlyContinue
+
+          Copy-Item windows/start-bridge.cmd, windows/open-gui.cmd, LICENSE.txt -Destination $stage
+
+          $files = (Get-ChildItem $stage -Recurse -File | Measure-Object).Count
+          $mb = [math]::Round((Get-ChildItem $stage -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 1)
+          Write-Host "staged $files files, $mb MB"
+
+      - name: Smoke test the staged bundle
+        shell: pwsh
+        run: |
+          # Runs the real staged node.exe against the real staged ffmpeg.exe, with
+          # no npm anywhere: if this passes, a clean Windows 11 box will work.
+          #
+          # The assertion is deliberately narrow - "the bundled ffmpeg is found and
+          # can open an encoder" - because --doctor's exit code also folds in the
+          # state of the runner's firewall and port 8770, which are not what this
+          # step is about. Everything it saw is printed either way.
+          $ffmpeg = "out/stage/ffmpeg.exe"
+          $env:FFMPEG_PATH = (Resolve-Path $ffmpeg).Path
+          Write-Host "FFMPEG_PATH=$env:FFMPEG_PATH"
+          Write-Host "staged ffmpeg: $((Get-Item $ffmpeg).Length) bytes"
+
+          # Does the binary itself run? A shared build would need DLLs next to it,
+          # and that error does not come back through node's spawnSync.
+          $direct = (& $ffmpeg -hide_banner -version 2>&1 | Out-String)
+          $directCode = $LASTEXITCODE
+          Write-Host "direct ffmpeg -version exit: $directCode"
+          Write-Host $direct
+
+          $doctor = (& "out/stage/node.exe" "out/stage/bridge/bin/moonlight-web.js" --doctor 2>&1 | Out-String)
+          $code = $LASTEXITCODE
+          Write-Host $doctor
+          Write-Host "doctor exit code: $code"
+
+          $problems = @()
+          if ($directCode -ne 0) { $problems += "the staged ffmpeg.exe does not run on its own (exit $directCode)" }
+          if ($doctor -match "ffmpeg\s+not found") { $problems += "the check could not use the staged ffmpeg" }
+          if ($doctor -notmatch "Encoder\s+\S") { $problems += "no encoder was chosen" }
+
+          if ($problems.Count -gt 0) {
+            # One line, everything, so the reason survives in the check annotation
+            # even where the job log cannot be downloaded (restricted networks).
+            $one = ($direct -split "\r?\n" | Select-Object -First 3) -join " // "
+            $two = ($doctor -split "\r?\n") -join " // "
+            Write-Host "::error title=Staged bundle failed::$($problems -join '; ') ## ffmpeg: $one ## doctor: $two"
+            throw ($problems -join "; ")
+          }
+          Write-Host "staged bundle can encode."
+
+      - name: Serve the staged client once
+        shell: pwsh
+        run: |
+          # Starts the staged bridge on a spare port with the demo source and
+          # asserts the GUI shell and /health come back, then stops it.
+          $env:FFMPEG_PATH = "$PWD/out/stage/ffmpeg.exe"
+          $proc = Start-Process -FilePath "out/stage/node.exe" `
+            -ArgumentList "out/stage/bridge/bin/moonlight-web.js","--source","demo","--http","--port","8799","--log-level","error" `
+            -PassThru -WindowStyle Hidden
+          try {
+            $ok = $false
+            foreach ($attempt in 1..20) {
+              Start-Sleep -Milliseconds 500
+              try {
+                $health = Invoke-RestMethod -Uri "http://localhost:8799/health" -TimeoutSec 3
+                $page = Invoke-WebRequest -Uri "http://localhost:8799/" -TimeoutSec 3 -UseBasicParsing
+                if ($health.ok -eq $true -and $page.StatusCode -eq 200 -and $page.Content -match "Moonlight") {
+                  Write-Host "health ok, version $($health.version), shell $($page.Content.Length) bytes"
+                  $ok = $true
+                  break
+                }
+              } catch { }
+            }
+            if (-not $ok) { throw "the staged bundle did not serve /health and the shell" }
+          } finally {
+            if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+
+      - name: Compile the installer
+        shell: pwsh
+        run: |
+          $iscc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found" }
+          & $iscc "/DAppVersion=${{ steps.version.outputs.version }}" "windows\installer.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          Get-ChildItem out/windows | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: moonlight-web-bridge-win11-setup
+          path: out/windows/*.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $exe = (Get-ChildItem out/windows/*.exe | Select-Object -First 1).FullName
+          $tag = $env:GITHUB_REF_NAME
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "Moonlight Web Bridge ${{ steps.version.outputs.version }}" --notes "Windows 11 installer: self-contained, no Node or ffmpeg needed."
+          }
+          gh release upload $tag $exe --clobber
+          if ($LASTEXITCODE -ne 0) { throw "uploading the installer to $tag failed" }
