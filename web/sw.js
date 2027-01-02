@@ -6,12 +6,13 @@
  * momentarily unreachable.
  */
 
-const CACHE = "moonlight-web-v2";
+const CACHE = "moonlight-web-v3";
 const SHELL = [
   "./",
   "./index.html",
   "./assets/styles.css",
   "./assets/js/app.js",
+  "./assets/js/diagnose.js",
   "./assets/js/api.js",
   "./assets/js/rtc.js",
   "./assets/js/fullscreen.js",

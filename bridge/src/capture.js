@@ -35,6 +35,36 @@ const ENCODER_FLAGS = {
   libvpx: (b) => ["-deadline", "realtime", "-cpu-used", "8", "-lag-in-frames", "0", "-error-resilient", "1", "-b:v", `${b}k`],
 };
 
+/**
+ * Plainest flags that still encode with this encoder.
+ *
+ * The tuned sets below are the ones worth having (low latency, CBR, no B-frames
+ * for NVENC), but a driver or build can reject one option - "unsupported param
+ * (12)", an unknown preset - and take the whole hardware path down with it. The
+ * probe walks the tuned set first, then these.
+ */
+const SIMPLE_ENCODER_FLAGS = {
+  h264_nvenc: (b) => ["-preset", "p4", "-b:v", `${b}k`],
+  hevc_nvenc: (b) => ["-preset", "p4", "-b:v", `${b}k`],
+  h264_qsv: (b) => ["-b:v", `${b}k`],
+  hevc_qsv: (b) => ["-b:v", `${b}k`],
+  h264_amf: (b) => ["-b:v", `${b}k`],
+  hevc_amf: (b) => ["-b:v", `${b}k`],
+  h264_videotoolbox: (b) => ["-b:v", `${b}k`],
+  h264_vaapi: (b) => ["-vaapi_device", "/dev/dri/renderD128", "-b:v", `${b}k`],
+};
+
+/** Flag sets to try for an encoder, best first. Software encoders have one. */
+function encoderFlagLadder(encoder) {
+  const tuned = ENCODER_FLAGS[encoder];
+  const simple = SIMPLE_ENCODER_FLAGS[encoder];
+  const ladder = [];
+  if (tuned) ladder.push(tuned);
+  if (simple) ladder.push(simple);
+  if (!ladder.length) ladder.push(ENCODER_FLAGS.libx264);
+  return ladder;
+}
+
 /** Resolve an ffmpeg binary: explicit flag, bundled npm build, then PATH. */
 function resolveFfmpeg(config = {}, log) {
   const candidates = [];
@@ -64,16 +94,34 @@ function resolveFfmpeg(config = {}, log) {
 }
 
 /** Which encoders does this ffmpeg actually have compiled in? */
+/**
+ * Names from `ffmpeg -encoders`.
+ *
+ * The capability column is not a fixed width and never was for long: it was six
+ * characters for years (" V....D libx264") and is wider in current builds. A
+ * fixed-width match missed every real row and captured the legend instead
+ * (" A..... = Audio" -> "="), which is how a GTX 1660 Ti ended up on libx264:
+ * `chooseEncoder` asked whether h264_nvenc was available, was told no, and
+ * quietly picked software.
+ */
+function parseEncoderList(text) {
+  const names = new Set();
+  for (const line of String(text).split(/\r?\n/)) {
+    const parts = line.trim().split(/\s+/);
+    if (parts.length < 2) continue;
+    // A capability token ("V....D", "V....D.", "A.....") - never an encoder name.
+    if (!/^[VASDTXFBW.]{4,12}$/.test(parts[0])) continue;
+    if (!/[VAS]/.test(parts[0])) continue;
+    const name = parts[1];
+    if (name && name !== "=" && !/^\.+$/.test(name)) names.add(name);
+  }
+  return names;
+}
+
 function probeEncoders(ffmpegPath) {
   try {
     const out = execFileSync(ffmpegPath, ["-hide_banner", "-encoders"], { encoding: "utf8", timeout: 10000 });
-    return new Set(
-      out
-        .split("\n")
-        .map((line) => /^\s*[VASTX.]{6}\s+(\S+)/.exec(line))
-        .filter(Boolean)
-        .map((m) => m[1]),
-    );
+    return parseEncoderList(out);
   } catch {
     return new Set();
   }
@@ -135,11 +183,13 @@ function chooseEncoder(config, available) {
   const family = config.codec === "hevc" ? "hevc" : config.codec === "vp8" ? "vp8" : "h264";
   const explicit = config.encoder && config.encoder !== "auto" ? String(config.encoder) : null;
   if (explicit) {
-    if (available.has(explicit)) return explicit;
-    // Allow the short names people actually type.
+    // An explicit name wins even when the compiled list is empty or unparsable:
+    // it comes from the preflight, which proved the encoder by running it. If it
+    // then fails to start, the session falls back to software once and logs why.
     const alias = { nvenc: "h264_nvenc", qsv: "h264_qsv", amf: "h264_amf", videotoolbox: "h264_videotoolbox", vaapi: "h264_vaapi", x264: "libx264", x265: "libx265" };
-    const mapped = alias[explicit.toLowerCase()];
-    if (mapped && available.has(mapped)) return mapped;
+    const mapped = alias[explicit.toLowerCase()] || explicit;
+    if (available.has(mapped) || !available.size) return mapped;
+    if (ENCODER_FLAGS[mapped]) return mapped;
   }
   for (const encoder of HW_ENCODERS[family] || []) {
     if (available.has(encoder)) return encoder;
@@ -156,7 +206,10 @@ function chooseEncoder(config, available) {
 function buildFfmpegArgs(config, { encoders, videoPort, audioPort, log, forceEncoder, payloadTypes }) {
   const pt = { ...PAYLOAD_TYPES, ...(payloadTypes || {}) };
   const encoder = forceEncoder || chooseEncoder(config, encoders);
-  const flags = ENCODER_FLAGS[encoder] || ENCODER_FLAGS.libx264;
+  // A flag set that the preflight saw working beats one that merely exists:
+  // some drivers accept the simple form and reject the tuned one.
+  const proven = Array.isArray(config.encoderFlags) && !forceEncoder && encoder === config.encoder;
+  const flags = proven ? () => config.encoderFlags : ENCODER_FLAGS[encoder] || ENCODER_FLAGS.libx264;
   const input = videoInputArgs(config);
   const audio = audioInputArgs(config);
 
@@ -229,6 +282,9 @@ module.exports = {
   H264_FMTP,
   HW_ENCODERS,
   ENCODER_FLAGS,
+  SIMPLE_ENCODER_FLAGS,
+  encoderFlagLadder,
+  parseEncoderList,
   resolveFfmpeg,
   probeEncoders,
   buildFfmpegArgs,

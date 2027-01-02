@@ -30,6 +30,11 @@ const DEFAULTS = {
   // STUN is what lets a browser outside your LAN find this machine's video
   // ports. Google's is free and needs no account.
   stun: ["stun:stun.l.google.com:19302"],
+  // ICE-lite: the browser runs the connectivity checks and the bridge answers
+  // them. Default on, because a receiving-only page never asks for the camera,
+  // so browsers hand out opaque mDNS names instead of their real addresses -
+  // which a full-ICE bridge cannot dial back. `--no-ice-lite` opts out.
+  iceLite: true,
 };
 
 const DATA_DIR = path.join(os.homedir(), ".moonlight-web");

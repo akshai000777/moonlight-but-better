@@ -61,7 +61,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "autostart"; Description: "Start the bridge automatically when I sign in"; GroupDescription: "Options:"
-Name: "firewall"; Description: "Open TCP port 8770 in Windows Firewall (needed to reach this PC from a phone)"; GroupDescription: "Options:"
+Name: "firewall"; Description: "Open the video path in Windows Firewall (TCP 8770 + UDP for the bridge)"; GroupDescription: "Options:"
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Options:"
 
 [Files]
@@ -81,9 +81,18 @@ Name: "{commonstartup}\{#AppName}"; Filename: "{app}\start-bridge.cmd"; WorkingD
 Name: "{userdesktop}\{#AppName}"; Filename: "{app}\start-bridge.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\moonlight-web.ico"; Tasks: desktopicon
 
 [Run]
-; The rule is added only when the task is ticked; netsh is silent on success and
-; the install continues if it fails, because the bridge still works on localhost.
+; Two rules, and the second one is the one that matters for video.
+;
+; TCP 8770 carries the page and the signalling socket. The *media* is UDP on
+; ports assigned by ICE, which cannot be pinned to a fixed number, so it is
+; allowed per program instead. Without it the browser's connectivity checks are
+; dropped, the page loads, the pairing code is accepted, the bridge logs
+; "peer state: connected" - and the user watches "Negotiating video..." forever.
+;
+; Added only when the task is ticked; netsh is silent on success and the install
+; continues if it fails, because the bridge still works on localhost.
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Moonlight Web Bridge"" dir=in action=allow protocol=TCP localport=8770"; Flags: runhidden; Tasks: firewall; StatusMsg: "Opening TCP port 8770 in Windows Firewall..."
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Moonlight Web Bridge (media)"" dir=in action=allow protocol=UDP program=""{app}\node.exe"" profile=any"; Flags: runhidden; Tasks: firewall; StatusMsg: "Allowing the bridge's video ports through Windows Firewall..."
 Filename: "{app}\open-gui.cmd"; Description: "Open the web GUI now"; Flags: postinstall nowait skipifsilent shellexec
 Filename: "{app}\start-bridge.cmd"; Description: "Start the bridge now"; Flags: postinstall nowait skipifsilent shellexec unchecked
 
@@ -91,6 +100,7 @@ Filename: "{app}\start-bridge.cmd"; Description: "Start the bridge now"; Flags: 
 ; The bridge runs as a console child of a .cmd, so stop it before removing files.
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /T /FI ""WINDOWTITLE eq Moonlight Web Bridge*"""; Flags: runhidden; RunOnceId: "StopBridge"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Moonlight Web Bridge"""; Flags: runhidden; RunOnceId: "CloseFirewall"
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Moonlight Web Bridge (media)"""; Flags: runhidden; RunOnceId: "CloseFirewallMedia"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
