@@ -13,6 +13,10 @@ export const DEFAULTS = {
   audio: true,
   showStats: true,
   touch: false,
+  // Off by default: the WebRTC path is the good one, and the compatibility
+  // picture is for the browsers that refuse it (and is switched on by itself
+  // when one does).
+  compat: false,
 };
 
 let cache = null;

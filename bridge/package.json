@@ -1,6 +1,6 @@
 {
   "name": "moonlight-web-bridge",
-  "version": "18.3.1",
+  "version": "18.3.5",
   "private": true,
   "description": "Moonlight Web \u2014 streams this PC's screen to a browser over WebRTC",
   "license": "GPL-3.0",
@@ -12,7 +12,7 @@
   "scripts": {
     "start": "node bin/moonlight-web.js",
     "demo": "node bin/moonlight-web.js --source demo",
-    "test": "node test/preflight.test.js && node test/tunnel.test.js && node test/online.test.js && node test/integration.js && node test/stream.test.js",
+    "test": "node test/preflight.test.js && node test/capture.test.js && node test/tunnel.test.js && node test/online.test.js && node test/integration.js && node test/stream.test.js && node test/mjpeg.test.js",
     "test:unit": "node test/preflight.test.js && node test/tunnel.test.js && node test/online.test.js",
     "doctor": "node bin/moonlight-web.js --doctor"
   },

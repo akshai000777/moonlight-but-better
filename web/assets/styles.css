@@ -33,6 +33,15 @@
 
 * { box-sizing: border-box; }
 
+/* The one display switch this app uses is the `hidden` attribute, and any
+   `display:` declared on a class beats the UA sheet's `[hidden] { display: none }`.
+   `.stage-veil` (display: grid) proved that: the "Negotiating video…" overlay
+   stayed on top of a session that was already streaming - 15 Mbps arriving at
+   the phone, hidden behind a spinner that could never be dismissed. Keep this
+   rule: it is cheaper than the two specific guards further down, and it means a
+   new overlay cannot reintroduce the bug. */
+[hidden] { display: none !important; }
+
 html,
 body {
   margin: 0;
@@ -162,6 +171,9 @@ body.streaming .topbar { display: none; }
 .icon-btn:hover { color: var(--on-surface); background: rgba(255, 255, 255, 0.09); }
 .icon-btn:active { transform: scale(0.94); }
 .icon-btn.danger:hover { color: var(--danger); border-color: rgba(255, 84, 112, 0.4); }
+/* The speaker is dimmed while the stream is muted; the button stays tappable
+   because that tap is what unmutes it. */
+.icon-btn.off { color: var(--on-surface-variant); opacity: 0.8; }
 .icon-btn[aria-pressed="true"] { color: var(--primary); border-color: rgba(56, 225, 255, 0.45); background: rgba(56, 225, 255, 0.12); }
 
 .btn {
@@ -442,6 +454,21 @@ body.streaming .stage { border-radius: 0; border: none; min-height: 100vh; min-h
   display: block;
 }
 
+/* The compatibility picture. A canvas is a replaced element, so object-fit
+   letterboxes it exactly like the video it stands in for - and drawing JPEGs
+   needs nothing from the browser's H.264 decoder, which is the component that
+   can refuse a perfectly healthy WebRTC stream. */
+.compat-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+  z-index: 1;
+  touch-action: none;
+}
+
 body.streaming #remote { position: fixed; inset: 0; height: 100vh; height: 100dvh; }
 
 /* Touch input needs the gestures to itself, otherwise the page scrolls. */
@@ -627,6 +654,7 @@ input[type="range"]::-moz-range-thumb { width: 20px; height: 20px; border: none;
 .switch input:checked + .switch-track .switch-thumb { transform: translateX(20px); background: var(--primary); }
 .switch input:focus-visible + .switch-track { box-shadow: 0 0 0 4px rgba(56, 225, 255, 0.18); }
 .switch-text { font-size: 13.5px; color: var(--on-surface-variant); }
+.switch-text small { display: block; font-size: 12px; opacity: 0.75; margin-top: 2px; }
 
 /* ------------------------------------------------------------------ toasts */
 .toasts { position: fixed; z-index: 20; bottom: 20px; left: 50%; transform: translateX(-50%); display: grid; gap: 10px; justify-items: center; pointer-events: none; }

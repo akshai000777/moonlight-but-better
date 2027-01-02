@@ -132,6 +132,9 @@ npm start</pre><button class="copy" type="button" data-copy="cd bridge&#10;npm i
       <section id="screen-session" class="screen session" hidden>
         <div class="stage" id="stage">
           <video id="remote" playsinline autoplay muted></video>
+          <!-- The compatibility picture: JPEG frames drawn onto a canvas, used
+               when the browser's H.264 decoder produces nothing. -->
+          <canvas id="compat" class="compat-canvas" hidden></canvas>
 
           <div class="stage-veil" id="stage-veil" hidden>
             <div class="veil-card glass">
@@ -151,6 +154,7 @@ npm start</pre><button class="copy" type="button" data-copy="cd bridge&#10;npm i
             <div class="hud-stat"><span class="hud-label">RTT</span><span class="hud-value" id="hud-rtt">–</span></div>
             <div class="hud-stat"><span class="hud-label">Mode</span><span class="hud-value" id="hud-mode">–</span></div>
             <div class="hud-stat"><span class="hud-label">Dropped</span><span class="hud-value" id="hud-drop">–</span></div>
+            <div class="hud-stat"><span class="hud-label">Player</span><span class="hud-value" id="hud-player">–</span></div>
           </div>
 
           <div class="stage-bar glass" id="stage-bar">
@@ -162,6 +166,9 @@ npm start</pre><button class="copy" type="button" data-copy="cd bridge&#10;npm i
             <div class="stage-actions">
               <button class="icon-btn" id="btn-input" type="button" title="Capture mouse" aria-label="Capture mouse">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v7" /><rect x="7" y="2.5" width="10" height="19" rx="5" /></svg>
+              </button>
+              <button class="icon-btn" id="btn-sound" type="button" title="Sound (M)" aria-label="Sound" aria-pressed="false" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" /><path id="sound-wave" d="M17 8.5a4.5 4.5 0 0 1 0 7" fill="none" /></svg>
               </button>
               <button class="icon-btn" id="btn-hud" type="button" title="Toggle stats" aria-label="Toggle stats">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2" /></svg>
@@ -194,6 +201,12 @@ npm start</pre><button class="copy" type="button" data-copy="cd bridge&#10;npm i
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
         </div>
+
+        <label class="switch">
+          <input id="switch-compat" type="checkbox" />
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+          <span class="switch-text">Compatibility picture<small>JPEG instead of WebRTC video: slower, but it draws on any browser.</small></span>
+        </label>
 
         <div class="field">
           <span class="field-label">Resolution</span>

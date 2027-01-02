@@ -58,6 +58,26 @@ export function describeMediaFailure(facts = {}) {
   };
 }
 
+/**
+ * Should the "Negotiating video…" overlay be on screen?
+ *
+ * Driven by evidence, not by a state string. `RTCPeerConnection.connectionState`
+ * is the field that is supposed to answer this, and on the phone that reported
+ * "connected" on the bridge while the page still believed it was negotiating -
+ * media was arriving at 15 Mbps behind the overlay. Anything that proves the
+ * path is up hides it: ICE connected, a delivered track, or bytes on the wire.
+ *
+ * @param {{ice?: string, connection?: string, bytesReceived?: number, trackReceived?: boolean}} facts
+ */
+export function shouldShowVeil(facts = {}) {
+  const { ice, connection, bytesReceived = 0, trackReceived = false } = facts;
+  if (bytesReceived > 0) return false;
+  if (trackReceived) return false;
+  if (ice === "connected" || ice === "completed") return false;
+  if (connection === "connected") return false;
+  return true;
+}
+
 /** One line for the HUD: what the media path is doing right now. */
 export function describeMediaState({ ice, connection } = {}) {
   if (connection === "connected" && (ice === "connected" || ice === "completed")) return "live";

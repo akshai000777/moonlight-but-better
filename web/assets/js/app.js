@@ -2,10 +2,11 @@
 
 import { BridgeClient, parseTarget, guiUrl } from "./api.js";
 import { answerOffer } from "./rtc.js";
-import { describeMediaFailure, describeMediaState } from "./diagnose.js";
+import { describeMediaFailure, describeMediaState, shouldShowVeil } from "./diagnose.js";
 import { InputRouter } from "./input.js";
 import { StatsMonitor } from "./stats.js";
 import { loadSettings, saveSettings, rememberTarget } from "./store.js";
+import { MjpegViewer, mjpegUrl } from "./mjpeg.js";
 import { fullscreen } from "./fullscreen.js";
 import {
   el,
@@ -37,6 +38,19 @@ const state = {
   publicUrl: null,
   bundledHost: null,
   watchdog: null,
+  trackReceived: false,
+  bytesReceived: 0,
+  settleVeil: null,
+  adoptTracks: null,
+  codecOverride: null,
+  stallTimer: null,
+  stallRetried: false,
+  stallFellBack: false,
+  playbackPrompted: false,
+  soundHinted: false,
+  compat: null,
+  compatFrames: 0,
+  compatTried: false,
 };
 
 /* --------------------------------------------------------------- settings */
@@ -175,6 +189,13 @@ async function connect(event) {
 
   const client = new BridgeClient();
   state.client = client;
+  state.token = token;
+  state.sessionStartedAt = Date.now();
+  state.compatTried = false;
+  state.stallRetried = false;
+  state.stallFellBack = false;
+  state.playbackPrompted = false;
+  state.soundHinted = false;
   client.onClose = (event) => {
     if (state.client !== client) return;
     endSession(event.reason || "The bridge closed the connection");
@@ -182,6 +203,7 @@ async function connect(event) {
 
   try {
     await client.connect([target.primary.signal, target.alternate.signal]);
+    state.signalUrl = client.signalUrl || target.primary.signal;
     const welcome = await client.hello();
     el.stageBadge.hidden = false;
     el.stageBadge.textContent = `${welcome.hostname} · ${welcome.platform}`;
@@ -204,7 +226,7 @@ async function connect(event) {
         height: settings.height,
         fps: settings.fps,
         bitrateKbps: settings.bitrateKbps,
-        codec: settings.codec,
+        codec: state.codecOverride || settings.codec,
         audio: settings.audio,
       },
     });
@@ -224,6 +246,32 @@ async function connect(event) {
       clearTimeout(watchdog);
       watchdog = null;
     };
+
+    // One place decides whether the overlay is up, and it re-decides on every
+    // piece of evidence: a peer-connection event, an ICE event, a delivered
+    // track, or a stats sample showing bytes. Depending on any single one of
+    // them is how a live stream ended up behind a spinner.
+    state.trackReceived = false;
+    state.bytesReceived = 0;
+    const settleVeil = () => {
+      const visible = shouldShowVeil({
+        ice: state.rtc?.iceConnectionState,
+        connection: state.rtc?.connectionState,
+        bytesReceived: state.bytesReceived,
+        trackReceived: state.trackReceived,
+      });
+      if (!visible) {
+        clearWatchdog();
+        veil(false);
+        setStatus("live", "Live");
+      } else if (!el.screenSession.hidden) {
+        veil(true, "Negotiating video…");
+      }
+      return !visible;
+    };
+    // The stats tick is the only thing that sees arriving bytes, and bytes are
+    // what prove the stream is up when every state field lags.
+    state.settleVeil = settleVeil;
     const failNegotiation = () => {
       clearWatchdog();
       const advice = describeMediaFailure({
@@ -241,7 +289,9 @@ async function connect(event) {
       onTrack: (track) => {
         stream.addTrack(track);
         if (el.remote.srcObject !== stream) el.remote.srcObject = stream;
+        state.trackReceived = true;
         startPlayback();
+        settleVeil();
       },
       onDataChannel: (channel) => {
         state.channel = channel;
@@ -249,23 +299,45 @@ async function connect(event) {
         channel.addEventListener("open", () => attachInput());
       },
       onConnectionState: (connectionState) => {
-        if (connectionState === "connecting" || connectionState === "new") {
-          veil(true, "Negotiating video…");
-        }
         if (connectionState === "disconnected") setStatus("connecting", "Reconnecting");
-        if (connectionState === "connected") {
-          clearWatchdog();
-          setStatus("live", "Live");
-          veil(false);
-        }
         if (connectionState === "failed") {
           failNegotiation();
+          return;
         }
+        settleVeil();
       },
     });
     state.rtc = pc;
+    // `ontrack` is the documented path, and a peer that never fires it leaves a
+    // black stage with the bitrate climbing in the HUD. The receiving track
+    // exists regardless - it is on the transceiver - so fall back to it.
+    const adoptReceivers = () => {
+      if (state.trackReceived) return;
+      const receivers = pc.getReceivers?.() || [];
+      const tracks = receivers.map((receiver) => receiver.track).filter(Boolean);
+      if (!tracks.length) return;
+      for (const track of tracks) stream.addTrack(track);
+      if (el.remote.srcObject !== stream) el.remote.srcObject = stream;
+      state.trackReceived = true;
+      startPlayback();
+      settleVeil();
+    };
+    state.adoptTracks = adoptReceivers;
+    setTimeout(adoptReceivers, 2500);
+    // Safari can leave `connectionState` behind while ICE is already up, so both
+    // events re-run the same decision.
+    pc.addEventListener?.("iceconnectionstatechange", settleVeil);
+    pc.oniceconnectionstatechange = settleVeil;
+    settleVeil();
     watchdog = setTimeout(() => {
-      if (state.rtc?.connectionState === "connected") return;
+      // Evidence wins over the timeout: a session receiving media is not stuck,
+      // whatever the state fields claim.
+      if (!shouldShowVeil({
+        ice: state.rtc?.iceConnectionState,
+        connection: state.rtc?.connectionState,
+        bytesReceived: state.bytesReceived,
+        trackReceived: state.trackReceived,
+      })) return;
       failNegotiation();
     }, 15000);
     state.watchdog = watchdog;
@@ -285,8 +357,16 @@ async function connect(event) {
     if (offer.info.encoder) {
       toast(`${offer.info.encoder} · ${offer.info.width}×${offer.info.height} @ ${offer.info.fps} fps`, "success", 3200);
     }
+    updateSoundButton();
+    if (state.settings.compat) enableCompat("saved");
     startStats();
     startStageIdleTimer();
+    watchForStall();
+    // The override did its job once this session started; a later reconnect goes
+    // back to the saved preference.
+    setTimeout(() => {
+      state.codecOverride = null;
+    }, 1000);
   } catch (error) {
     state.client = null;
     client.close();
@@ -319,23 +399,200 @@ async function connect(event) {
   }
 }
 
+/**
+ * "Black stage, healthy bitrate" is the one failure the HUD cannot explain on
+ * its own. Watch for it, retry playback inside a real tap, and - if that does
+ * nothing - reconnect once asking for VP8 instead of H.264, which some WebKit
+ * builds decode when they refuse the H.264 stream they were offered.
+ */
+function watchForStall() {
+  clearInterval(state.stallTimer);
+  const started = Date.now();
+  state.stallTimer = setInterval(() => {
+    if (!state.rtc) return clearInterval(state.stallTimer);
+    const player = el.remote.srcObject ? (el.remote.paused ? "paused" : el.remote.videoWidth ? "playing" : "waiting") : "no-source";
+    if (player === "playing") {
+      clearInterval(state.stallTimer);
+      state.stallRetried = false;
+      return;
+    }
+    // Give the stream a few seconds before calling it a stall.
+    if (Date.now() - started < 4000) return;
+    if (state.bytesReceived < 50000 && player !== "paused") return;
+
+    if (player === "no-source") {
+      state.adoptTracks?.();
+      return;
+    }
+
+    // A paused element is not a codec problem: it is the autoplay policy, and
+    // the cure is a gesture, not a different bitstream. Retry muted, quietly.
+    if (player === "paused") {
+      el.remote.muted = true;
+      el.remote.play?.().catch(() => {});
+      updateSoundButton();
+      return;
+    }
+
+    // Playing but decoding nothing is the only case where the bitstream itself
+    // is suspect - and even then, only once.
+    if (player !== "no-frames") return;
+
+    if (!state.stallRetried) {
+      state.stallRetried = true;
+      toast("Video is arriving but not decoding — retrying once", "info", 6000);
+      el.remote.play?.().catch(() => {});
+      return;
+    }
+
+    // Still nothing. Ask for VP8 once.
+    if (!state.stallFellBack && state.settings.codec !== "vp8") {
+      state.stallFellBack = true;
+      // One retry, on VP8, without touching the saved preference.
+      state.codecOverride = "vp8";
+      toast("H.264 is not decoding here — reconnecting with VP8", "error", 7000);
+      endSession("");
+      setTimeout(() => connect(), 600);
+    }
+  }, 1500);
+}
+
+/**
+ * Start the picture, muted.
+ *
+ * WebKit allows a muted video to autoplay and then *pauses it* as soon as it
+ * stops being muted - the audio track was never the thing it refused, the
+ * autoplay gesture was. The old code played, unmuted inside the promise's
+ * `then`, and watched the element pause itself a frame later: a black stage,
+ * a healthy bitrate in the HUD, and `videoWidth === 0`. So the sound is never
+ * turned on from here. It is turned on from a tap, which is also the only
+ * gesture iOS accepts for audio.
+ */
 function startPlayback() {
   const video = el.remote;
+  video.muted = true;
   const attempt = video.play();
-  if (attempt && typeof attempt.catch === "function") {
-    attempt
-      .then(() => {
-        if (!state.settings.audio) return;
-        video.muted = false;
-        video.play().catch(() => {
-          video.muted = true;
-          toast("Click the picture to enable audio", "info", 5000);
-        });
-      })
-      .catch(() => {
-        toast("Click the picture to start playback", "info");
-      });
+  if (!attempt || typeof attempt.catch !== "function") return;
+  attempt
+    .then(() => {
+      updateSoundButton();
+      // Muted autoplay was allowed, so the picture is up and only sound is
+      // missing: say so once, next to the button that fixes it.
+      if (state.settings.audio && !state.soundHinted) {
+        state.soundHinted = true;
+        toast("Tap the speaker for sound", "info", 6000);
+      }
+    })
+    .catch(() => {
+      // Even muted autoplay was refused, which needs a real gesture.
+      if (!state.playbackPrompted) {
+        state.playbackPrompted = true;
+        toast("Tap the picture to start playback", "info", 8000);
+      }
+    });
+}
+
+/**
+ * Turn on the compatibility picture.
+ *
+ * This is the answer to "the browser is receiving 15 Mbps and drawing nothing":
+ * a JPEG on a canvas needs nothing from the browser's H.264 depacketiser, which
+ * is the component that was refusing the stream. It is used automatically when
+ * the decoder reports zero frames while the transport reports real traffic, and
+ * it is available by hand in the settings sheet.
+ */
+function enableCompat(reason) {
+  if (state.compat) return true;
+  const url = mjpegUrl(state.signalUrl || state.client?.signalUrl, state.token);
+  if (!url || !el.compat) {
+    toast("Compatibility picture is not available on this bridge", "error", 6000);
+    return false;
   }
+  const viewer = new MjpegViewer({
+    url,
+    canvas: el.compat,
+    onOpen: () => {
+      el.compat.hidden = false;
+      veil(false);
+    },
+    onFrame: ({ width, height }) => {
+      state.compatFrames += 1;
+      if (state.compatFrames === 1) {
+        el.compat.hidden = false;
+        toast(`Compatibility picture: ${width}×${height} JPEG`, "success", 5000);
+      }
+    },
+    onError: (message) => {
+      toast(`Compatibility picture: ${message}`, "error", 7000);
+      // A failed fallback must not leave a black canvas covering a working video.
+      if (!state.compatFrames) disableCompat();
+    },
+  });
+  state.compat = viewer;
+  state.compatFrames = 0;
+  el.compat.hidden = false;
+  if (el.switchCompat) el.switchCompat.checked = true;
+  viewer.open();
+  if (reason === "manual") toast("Starting the compatibility picture…", "info", 4000);
+  return true;
+}
+
+function disableCompat() {
+  const viewer = state.compat;
+  state.compat = null;
+  state.compatFrames = 0;
+  viewer?.close?.();
+  if (el.compat) {
+    el.compat.hidden = true;
+    const context = el.compat.getContext?.("2d");
+    context?.clearRect?.(0, 0, el.compat.width || 0, el.compat.height || 0);
+  }
+  if (el.switchCompat) el.switchCompat.checked = false;
+}
+
+/**
+ * The decision: is this browser drawing the stream it is receiving?
+ *
+ * `framesDecoded` is the honest number - it comes from the decoder, not from
+ * the transport - so zero frames with real traffic means nothing else will
+ * help, and it is time to stop debugging the bitstream and show a picture the
+ * browser cannot refuse.
+ */
+function considerCompat({ player, framesDecoded, bytes }) {
+  if (state.compat || state.compatTried) return;
+  if (!state.rtc || state.compatFrames) return;
+  const age = Date.now() - (state.sessionStartedAt || Date.now());
+  if (age < 5000) return;
+  if (!(bytes > 100000)) return;
+  if (player === "playing") return;
+  if (Number(framesDecoded) > 0) return;
+  state.compatTried = true;
+  toast("The browser is receiving video but not decoding it — switching to JPEG", "info", 8000);
+  enableCompat("automatic");
+}
+
+/** Keep the speaker button honest: it is only shown when there is audio. */
+function updateSoundButton() {
+  const button = el.btnSound;
+  if (!button) return;
+  const hasAudio = Boolean(state.settings.audio);
+  button.hidden = !hasAudio;
+  const muted = el.remote.muted;
+  button.setAttribute("aria-pressed", String(!muted));
+  button.classList.toggle("off", muted);
+  button.title = muted ? "Sound off (M)" : "Sound on (M)";
+}
+
+/**
+ * Toggle sound inside a user gesture. On iOS the unmute has to be followed by
+ * `play()` in the same task or the element stays paused with its audio on.
+ */
+function toggleSound() {
+  const video = el.remote;
+  video.muted = !video.muted;
+  if (!video.muted) video.play().catch(() => {});
+  updateSoundButton();
+  toast(video.muted ? "Sound off" : "Sound on", "info", 2200);
 }
 
 function attachInput() {
@@ -352,7 +609,7 @@ function attachInput() {
     },
     onPointerLockChange: (locked) => {
       el.btnInput.setAttribute("aria-pressed", String(locked));
-      hint(!locked);
+      hint(!locked, { touch: state.touchInput });
     },
     onGamepadChange: (pad) => {
       el.stageBadge.hidden = false;
@@ -360,9 +617,14 @@ function attachInput() {
     },
   });
   input.attach(el.remote);
-  input.setTouchEnabled(Boolean(state.settings.touch));
+  // Pointer lock does not exist on iOS, so the touch path is the only way a
+  // phone can move the mouse at all - it must not be behind a setting nobody
+  // knows about.
+  const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+  input.setTouchEnabled(coarse || Boolean(state.settings.touch));
   state.input = input;
-  hint(true);
+  state.touchInput = coarse || Boolean(state.settings.touch);
+  hint(true, { touch: state.touchInput });
 }
 
 function startStats() {
@@ -372,7 +634,18 @@ function startStats() {
     getPc: () => state.rtc,
     getChannel: () => state.channel,
     onUpdate: (values) => {
-      setHudValues({ ...values, codec: state.info?.codec });
+      setHudValues({
+        ...values,
+        codec: state.info?.codec,
+        compatWidth: state.compat ? state.compat.width || "…" : 0,
+        compatHeight: state.compat?.height,
+      });
+      state.bytesReceived = values.bytes || state.bytesReceived;
+      state.framesDecoded = values.framesDecoded ?? state.framesDecoded;
+      state.settleVeil?.();
+      // The decoder's own count decides whether the picture is ever going to
+      // appear; the transport's bytes only decide whether it should have.
+      considerCompat({ player: values.player, framesDecoded: values.framesDecoded, bytes: values.bytes });
       // A live session can decay into a stalled one without any event firing on
       // older iOS. Reflect the media state rather than leaving a "Live" pill on
       // a frozen picture.
@@ -405,8 +678,15 @@ function startStageIdleTimer() {
 /* -------------------------------------------------------------- teardown */
 
 function endSession(reason) {
+  disableCompat();
   clearTimeout(state.watchdog);
   state.watchdog = null;
+  state.trackReceived = false;
+  state.bytesReceived = 0;
+  state.settleVeil = null;
+  state.adoptTracks = null;
+  clearInterval(state.stallTimer);
+  state.stallTimer = null;
   state.stats?.stop();
   state.stats = null;
   state.input?.dispose();
@@ -551,12 +831,32 @@ function wireSessionControls() {
 
   el.stage.addEventListener("click", (event) => {
     if (event.target.closest("button")) return;
+    // iOS will only start media from inside a gesture, and `ontrack` is not one:
+    // if playback was refused the stage is black with a live bitrate in the HUD
+    // and no way in. A tap is the gesture, and it must not also grab the pointer.
+    if (el.remote.paused) {
+      // Muted: iOS refuses sound from anything but a deliberate gesture, and
+      // starting unmuted here is what paused the element in the first place.
+      el.remote.muted = true;
+      el.remote.play().catch(() => {});
+      updateSoundButton();
+      return;
+    }
     state.input?.capture();
   });
 
   el.btnInput.addEventListener("click", () => {
     if (document.pointerLockElement) state.input?.release();
     else state.input?.capture();
+  });
+
+  el.btnSound?.addEventListener("click", toggleSound);
+
+  el.switchCompat?.addEventListener("change", () => {
+    const on = Boolean(el.switchCompat.checked);
+    update({ compat: on });
+    if (on) enableCompat("manual");
+    else disableCompat();
   });
 
   el.btnHud.addEventListener("click", () => {
@@ -581,6 +881,7 @@ function wireSessionControls() {
   window.addEventListener("keydown", (event) => {
     if (event.target.matches("input, textarea")) return;
     if (event.key === "f" || event.key === "F") toggleFullscreen();
+    if (event.key === "m" || event.key === "M") toggleSound();
     if (event.key === "i" || event.key === "I") {
       const next = el.hud.hidden;
       el.switchHud.checked = next;

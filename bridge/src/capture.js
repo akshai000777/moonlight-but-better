@@ -22,12 +22,24 @@ const HW_ENCODERS = {
 
 /** Per-encoder low latency flags. Anything missing falls back to the
  *  software encoder settings below, which are deliberately boring. */
+/**
+ * H.264 output profile, spelled the same way H264_FMTP spells it.
+ *
+ * The offer advertises `profile-level-id=42e02a` - Constrained Baseline, level
+ * 4.2 - and libx264 was the only encoder told to produce that. NVENC defaults to
+ * High, so on a machine where hardware encoding works the browser is handed a
+ * bitstream that does not match the description it accepted the track on. Chrome
+ * shrugs; WebKit is entitled not to, and a decoder that refuses the SPS leaves a
+ * black stage with the bitrate still climbing in the HUD.
+ */
+const H264_PROFILE_ARGS = ["-profile:v", "baseline", "-level:v", "4.2"];
+
 const ENCODER_FLAGS = {
-  h264_nvenc: (b) => ["-preset", "p1", "-tune", "ull", "-rc", "cbr", "-zerolatency", "1", "-b:v", `${b}k`, "-maxrate", `${b}k`, "-bufsize", `${b}k`],
-  h264_qsv: (b) => ["-preset", "veryfast", "-look_ahead", "0", "-b:v", `${b}k`, "-maxrate", `${b}k`, "-bufsize", `${b}k`],
-  h264_amf: (b) => ["-quality", "speed", "-rc", "cbr", "-b:v", `${b}k`, "-maxrate", `${b}k`, "-bufsize", `${b}k`],
-  h264_videotoolbox: (b) => ["-realtime", "1", "-b:v", `${b}k`, "-maxrate", `${b}k`, "-bufsize", `${b}k`],
-  h264_vaapi: (b) => ["-vaapi_device", "/dev/dri/renderD128", "-b:v", `${b}k`, "-maxrate", `${b}k`, "-bufsize", `${b}k`],
+  h264_nvenc: (b) => ["-preset", "p1", "-tune", "ull", "-rc", "cbr", "-zerolatency", "1", ...H264_PROFILE_ARGS, "-b:v", `${b}k`, "-maxrate", `${b}k`, "-bufsize", `${b}k`],
+  h264_qsv: (b) => ["-preset", "veryfast", "-look_ahead", "0", ...H264_PROFILE_ARGS, "-b:v", `${b}k`, "-maxrate", `${b}k`, "-bufsize", `${b}k`],
+  h264_amf: (b) => ["-quality", "speed", "-rc", "cbr", ...H264_PROFILE_ARGS, "-b:v", `${b}k`, "-maxrate", `${b}k`, "-bufsize", `${b}k`],
+  h264_videotoolbox: (b) => ["-realtime", "1", ...H264_PROFILE_ARGS, "-b:v", `${b}k`, "-maxrate", `${b}k`, "-bufsize", `${b}k`],
+  h264_vaapi: (b) => ["-vaapi_device", "/dev/dri/renderD128", ...H264_PROFILE_ARGS, "-b:v", `${b}k`, "-maxrate", `${b}k`, "-bufsize", `${b}k`],
   hevc_nvenc: (b) => ["-preset", "p1", "-tune", "ull", "-rc", "cbr", "-b:v", `${b}k`, "-maxrate", `${b}k`, "-bufsize", `${b}k`],
   hevc_qsv: (b) => ["-preset", "veryfast", "-b:v", `${b}k`, "-maxrate", `${b}k`, "-bufsize", `${b}k`],
   libx264: (b) => ["-preset", "ultrafast", "-tune", "zerolatency", "-profile:v", "baseline", "-level", "4.2", "-b:v", `${b}k`, "-maxrate", `${b}k`, "-bufsize", `${b}k`],
@@ -44,14 +56,14 @@ const ENCODER_FLAGS = {
  * probe walks the tuned set first, then these.
  */
 const SIMPLE_ENCODER_FLAGS = {
-  h264_nvenc: (b) => ["-preset", "p4", "-b:v", `${b}k`],
+  h264_nvenc: (b) => ["-preset", "p4", ...H264_PROFILE_ARGS, "-b:v", `${b}k`],
   hevc_nvenc: (b) => ["-preset", "p4", "-b:v", `${b}k`],
-  h264_qsv: (b) => ["-b:v", `${b}k`],
+  h264_qsv: (b) => [...H264_PROFILE_ARGS, "-b:v", `${b}k`],
   hevc_qsv: (b) => ["-b:v", `${b}k`],
-  h264_amf: (b) => ["-b:v", `${b}k`],
+  h264_amf: (b) => [...H264_PROFILE_ARGS, "-b:v", `${b}k`],
   hevc_amf: (b) => ["-b:v", `${b}k`],
-  h264_videotoolbox: (b) => ["-b:v", `${b}k`],
-  h264_vaapi: (b) => ["-vaapi_device", "/dev/dri/renderD128", "-b:v", `${b}k`],
+  h264_videotoolbox: (b) => [...H264_PROFILE_ARGS, "-b:v", `${b}k`],
+  h264_vaapi: (b) => ["-vaapi_device", "/dev/dri/renderD128", ...H264_PROFILE_ARGS, "-b:v", `${b}k`],
 };
 
 /** Flag sets to try for an encoder, best first. Software encoders have one. */
@@ -226,6 +238,11 @@ function buildFfmpegArgs(config, { encoders, videoPort, audioPort, log, forceEnc
 
   // The audio input must not be mapped into the video output as well.
   args.push("-an");
+  // SPS/PPS in band on every keyframe. Without it the parameter sets go out once,
+  // at the very start of the process: a decoder that attaches a moment later - or
+  // one that discards the first packets while its transport settles - waits for a
+  // keyframe it can actually parse, and never gets one. Safari is the strict one.
+  if (config.codec !== "vp8" && encoder !== "libvpx") args.push("-bsf:v", "dump_extra=freq=keyframe");
   args.push("-f", "rtp", "-payload_type", String(pt.video), `rtp://127.0.0.1:${videoPort}?pkt_size=1200`);
 
   if (audio) {
@@ -273,6 +290,45 @@ function describeSource(config) {
   };
 }
 
+/**
+ * The compatibility picture: MJPEG straight to a pipe.
+ *
+ * Every WebRTC video path in this project depends on the browser's H.264
+ * depacketiser and decoder accepting what werift puts on the wire. When one
+ * refuses - Safari did, for two releases, while happily taking 15 Mbps - there
+ * is no error to read and no frame to show. MJPEG bypasses all of it: each
+ * frame is a complete JPEG, drawn onto a canvas, and Safari's image decoder has
+ * never refused a JPEG.
+ *
+ * Deliberately modest: 30 fps and at most 720p. This is the picture of last
+ * resort, and a phone that could not decode H.264 is not a phone to hand 1080p
+ * JPEGs to at full tilt.
+ */
+function buildMjpegArgs(config) {
+  const input = videoInputArgs(config);
+  const fps = Math.max(5, Math.min(30, Number(config.fps) || 30));
+  const height = Math.max(240, Math.min(720, Number(config.height) || 720));
+  return {
+    args: [
+      "-hide_banner",
+      "-loglevel", "error",
+      "-nostdin",
+      ...input.args,
+      "-an",
+      "-pix_fmt", "yuv420p",
+      "-vf", `scale=-2:${height}`,
+      "-r", String(fps),
+      "-c:v", "mjpeg",
+      "-q:v", "7",
+      "-f", "mjpeg",
+      "pipe:1",
+    ],
+    sourceNote: input.note,
+    fps,
+    height,
+  };
+}
+
 function ffmpegBinName() {
   return process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
 }
@@ -288,6 +344,7 @@ module.exports = {
   resolveFfmpeg,
   probeEncoders,
   buildFfmpegArgs,
+  buildMjpegArgs,
   chooseEncoder,
   describeSource,
   ffmpegBinName,
