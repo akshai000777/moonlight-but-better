@@ -15,7 +15,7 @@ const { getOrCreateToken, localAddresses } = require("./config");
 const { Tunnel } = require("./tunnel");
 const { PairingLimiter } = require("./ratelimit");
 
-const VERSION = "18.3.3";
+const VERSION = "18.3.4";
 const PROTOCOL = 1;
 const MAX_MESSAGE_BYTES = 512 * 1024;
 

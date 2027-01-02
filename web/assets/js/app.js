@@ -45,6 +45,8 @@ const state = {
   stallTimer: null,
   stallRetried: false,
   stallFellBack: false,
+  playbackPrompted: false,
+  soundHinted: false,
 };
 
 /* --------------------------------------------------------------- settings */
@@ -185,6 +187,8 @@ async function connect(event) {
   state.client = client;
   state.stallRetried = false;
   state.stallFellBack = false;
+  state.playbackPrompted = false;
+  state.soundHinted = false;
   client.onClose = (event) => {
     if (state.client !== client) return;
     endSession(event.reason || "The bridge closed the connection");
@@ -345,6 +349,7 @@ async function connect(event) {
     if (offer.info.encoder) {
       toast(`${offer.info.encoder} · ${offer.info.width}×${offer.info.height} @ ${offer.info.fps} fps`, "success", 3200);
     }
+    updateSoundButton();
     startStats();
     startStageIdleTimer();
     watchForStall();
@@ -411,9 +416,22 @@ function watchForStall() {
       return;
     }
 
+    // A paused element is not a codec problem: it is the autoplay policy, and
+    // the cure is a gesture, not a different bitstream. Retry muted, quietly.
+    if (player === "paused") {
+      el.remote.muted = true;
+      el.remote.play?.().catch(() => {});
+      updateSoundButton();
+      return;
+    }
+
+    // Playing but decoding nothing is the only case where the bitstream itself
+    // is suspect - and even then, only once.
+    if (player !== "no-frames") return;
+
     if (!state.stallRetried) {
       state.stallRetried = true;
-      toast("The phone is receiving video but not drawing it — starting playback", "info", 6000);
+      toast("Video is arriving but not decoding — retrying once", "info", 6000);
       el.remote.play?.().catch(() => {});
       return;
     }
@@ -430,23 +448,63 @@ function watchForStall() {
   }, 1500);
 }
 
+/**
+ * Start the picture, muted.
+ *
+ * WebKit allows a muted video to autoplay and then *pauses it* as soon as it
+ * stops being muted - the audio track was never the thing it refused, the
+ * autoplay gesture was. The old code played, unmuted inside the promise's
+ * `then`, and watched the element pause itself a frame later: a black stage,
+ * a healthy bitrate in the HUD, and `videoWidth === 0`. So the sound is never
+ * turned on from here. It is turned on from a tap, which is also the only
+ * gesture iOS accepts for audio.
+ */
 function startPlayback() {
   const video = el.remote;
+  video.muted = true;
   const attempt = video.play();
-  if (attempt && typeof attempt.catch === "function") {
-    attempt
-      .then(() => {
-        if (!state.settings.audio) return;
-        video.muted = false;
-        video.play().catch(() => {
-          video.muted = true;
-          toast("Click the picture to enable audio", "info", 5000);
-        });
-      })
-      .catch(() => {
-        toast("Click the picture to start playback", "info");
-      });
-  }
+  if (!attempt || typeof attempt.catch !== "function") return;
+  attempt
+    .then(() => {
+      updateSoundButton();
+      // Muted autoplay was allowed, so the picture is up and only sound is
+      // missing: say so once, next to the button that fixes it.
+      if (state.settings.audio && !state.soundHinted) {
+        state.soundHinted = true;
+        toast("Tap the speaker for sound", "info", 6000);
+      }
+    })
+    .catch(() => {
+      // Even muted autoplay was refused, which needs a real gesture.
+      if (!state.playbackPrompted) {
+        state.playbackPrompted = true;
+        toast("Tap the picture to start playback", "info", 8000);
+      }
+    });
+}
+
+/** Keep the speaker button honest: it is only shown when there is audio. */
+function updateSoundButton() {
+  const button = el.btnSound;
+  if (!button) return;
+  const hasAudio = Boolean(state.settings.audio);
+  button.hidden = !hasAudio;
+  const muted = el.remote.muted;
+  button.setAttribute("aria-pressed", String(!muted));
+  button.classList.toggle("off", muted);
+  button.title = muted ? "Sound off (M)" : "Sound on (M)";
+}
+
+/**
+ * Toggle sound inside a user gesture. On iOS the unmute has to be followed by
+ * `play()` in the same task or the element stays paused with its audio on.
+ */
+function toggleSound() {
+  const video = el.remote;
+  video.muted = !video.muted;
+  if (!video.muted) video.play().catch(() => {});
+  updateSoundButton();
+  toast(video.muted ? "Sound off" : "Sound on", "info", 2200);
 }
 
 function attachInput() {
@@ -674,7 +732,11 @@ function wireSessionControls() {
     // if playback was refused the stage is black with a live bitrate in the HUD
     // and no way in. A tap is the gesture, and it must not also grab the pointer.
     if (el.remote.paused) {
+      // Muted: iOS refuses sound from anything but a deliberate gesture, and
+      // starting unmuted here is what paused the element in the first place.
+      el.remote.muted = true;
       el.remote.play().catch(() => {});
+      updateSoundButton();
       return;
     }
     state.input?.capture();
@@ -684,6 +746,8 @@ function wireSessionControls() {
     if (document.pointerLockElement) state.input?.release();
     else state.input?.capture();
   });
+
+  el.btnSound?.addEventListener("click", toggleSound);
 
   el.btnHud.addEventListener("click", () => {
     const next = el.hud.hidden;
@@ -707,6 +771,7 @@ function wireSessionControls() {
   window.addEventListener("keydown", (event) => {
     if (event.target.matches("input, textarea")) return;
     if (event.key === "f" || event.key === "F") toggleFullscreen();
+    if (event.key === "m" || event.key === "M") toggleSound();
     if (event.key === "i" || event.key === "I") {
       const next = el.hud.hidden;
       el.switchHud.checked = next;

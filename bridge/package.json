@@ -1,6 +1,6 @@
 {
   "name": "moonlight-web-bridge",
-  "version": "18.3.3",
+  "version": "18.3.4",
   "private": true,
   "description": "Moonlight Web \u2014 streams this PC's screen to a browser over WebRTC",
   "license": "GPL-3.0",

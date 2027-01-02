@@ -31,6 +31,7 @@ export const el = {
   stageBadge: $("stage-badge"),
   btnInput: $("btn-input"),
   btnHud: $("btn-hud"),
+  btnSound: $("btn-sound"),
   btnFullscreen: $("btn-fullscreen"),
   btnFullscreenConnect: $("btn-fullscreen-connect"),
   deviceCta: $("device-cta"),

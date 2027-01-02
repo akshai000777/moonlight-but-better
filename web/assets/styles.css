@@ -171,6 +171,9 @@ body.streaming .topbar { display: none; }
 .icon-btn:hover { color: var(--on-surface); background: rgba(255, 255, 255, 0.09); }
 .icon-btn:active { transform: scale(0.94); }
 .icon-btn.danger:hover { color: var(--danger); border-color: rgba(255, 84, 112, 0.4); }
+/* The speaker is dimmed while the stream is muted, and only the slash-free icon
+   is dimmed - the button stays tappable, because that tap is what unmutes. */
+.icon-btn.off { color: var(--on-surface-variant); opacity: 0.8; }
 .icon-btn[aria-pressed="true"] { color: var(--primary); border-color: rgba(56, 225, 255, 0.45); background: rgba(56, 225, 255, 0.12); }
 
 .btn {
