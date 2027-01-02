@@ -142,6 +142,11 @@ jobs:
             }
             Note 'Smoke 4 of 4' 'the staged bundle can encode'
             Write-Host 'staged bundle can encode.'
+            # --doctor exits 1 when the machine could not stream, and a fresh
+            # runner has no firewall rule - so it exits 1 here for a reason this
+            # step has already judged. GitHub's pwsh wrapper ends the step with
+            # $LASTEXITCODE, so hand it a clean one.
+            $LASTEXITCODE = 0
           } catch {
             $reason = $_.Exception.Message -replace "`r?`n", ' / '
             Write-Host "::error title=Staged bundle failed::$reason"
