@@ -59,6 +59,9 @@ npm run demo       # no capture permissions needed: streams a test pattern
 
 The client is also published to GitHub Pages by `.github/workflows/pages.yml`. Note that a page
 served over HTTPS cannot open a `ws://` socket to a LAN address, so for real play use the copy the
+* **Launcher link** - the hosted copy is also a one-tap launcher for phones and tablets, with a
+  **Fullscreen** button on both the connect screen and the player (iOS gets a CSS fallback, since
+  Safari exposes no fullscreen API there). `?host=192.168.1.20:8770` makes any URL open the GUI.
 bridge serves itself (`https://<pc-ip>:8770`) - it is the same bundle.
 
 | Works today | Not yet |

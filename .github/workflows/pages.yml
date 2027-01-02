@@ -39,29 +39,44 @@ jobs:
             node --check "/tmp/$(basename "$file" .js).mjs"
             echo "ok $file"
           done
-      - name: Address parsing unit test
-        run: node web/test/address.test.mjs
+      - name: Web unit tests
+        run: |
+          node web/test/address.test.mjs
+          node web/test/fullscreen.test.mjs
+      - name: Bridge entry point is committed
+        run: |
+          set -e
+          test -f bridge/bin/moonlight-web.js
+          node -e "const p=require('./bridge/package.json');require('node:fs').statSync(p.bin['moonlight-web']);console.log('bridge CLI:',p.bin['moonlight-web'])"
+          node --check bridge/bin/moonlight-web.js
       - name: Validate the manifest
         run: node -e "const m=JSON.parse(require('fs').readFileSync('web/manifest.webmanifest','utf8'));if(!m.icons||!m.icons.length)process.exit(1);console.log('manifest ok:',m.icons.length,'icons')"
       - name: Fail on broken local references
         run: |
-          set -e
           node - <<'NODE'
           const fs = require("fs");
           const path = require("path");
           const root = "web";
           const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
-          const refs = [...html.matchAll(/(?:src|href)="([^"#:]+)"/g)].map((m) => m[1]);
+          const refs = [...html.matchAll(/(?:src|href)="([^"#:]+)"/g)].map((m) => m[1]).filter((r) => !r.startsWith("http"));
           let bad = 0;
           for (const ref of refs) {
             const file = path.join(root, ref.replace(/^\.\//, ""));
-            if (!fs.existsSync(file)) {
-              console.log(`missing: ${ref}`);
-              bad += 1;
+            if (!fs.existsSync(file)) { console.log(`missing html ref: ${ref}`); bad += 1; }
+          }
+          const jsDir = path.join(root, "assets/js");
+          for (const name of fs.readdirSync(jsDir)) {
+            const src = fs.readFileSync(path.join(jsDir, name), "utf8");
+            for (const [, target] of src.matchAll(/from\s+"(\.\/[^"]+)"/g)) {
+              if (!fs.existsSync(path.join(jsDir, target))) { console.log(`missing import in ${name}: ${target}`); bad += 1; }
             }
           }
-          if (bad) process.exit(1);
-          console.log(`${refs.length} local references resolve`);
+          const sw = fs.readFileSync(path.join(root, "sw.js"), "utf8");
+          for (const [, entry] of sw.matchAll(/"\.\/([^"]+)"/g)) {
+            if (!fs.existsSync(path.join(root, entry))) { console.log(`missing sw shell file: ${entry}`); bad += 1; }
+          }
+          console.log(bad ? `${bad} broken reference(s)` : `all references resolve (${refs.length} in html, imports and sw shell)`);
+          process.exit(bad ? 1 : 0);
           NODE
       - uses: actions/upload-pages-artifact@v3
         with:

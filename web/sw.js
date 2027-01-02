@@ -14,6 +14,7 @@ const SHELL = [
   "./assets/js/app.js",
   "./assets/js/api.js",
   "./assets/js/rtc.js",
+  "./assets/js/fullscreen.js",
   "./assets/js/input.js",
   "./assets/js/stats.js",
   "./assets/js/store.js",

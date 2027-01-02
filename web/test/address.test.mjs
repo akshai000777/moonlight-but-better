@@ -1,6 +1,6 @@
 // Address parsing is the one piece of client logic that can be unit tested
 // without a browser. Run: node web/test/address.test.mjs
-import { parseTarget } from "../assets/js/api.js";
+import { parseTarget, guiUrl } from "../assets/js/api.js";
 
 const pagesOrigin = { protocol: "https:", hostname: "akshai000777.github.io", port: "" };
 const servedByBridge = { protocol: "https:", hostname: "192.168.1.20", port: "8770" };
@@ -23,10 +23,25 @@ for (const [input, page, origin, signal] of cases) {
   console.log(`${ok ? "ok  " : "FAIL"} ${JSON.stringify(input)} -> ${result?.primary.signal || "<none>"}`);
 }
 
+// The "open on this device" launcher navigates to guiUrl(raw).
+const launcherCases = [
+  ["192.168.1.20:8770", pagesOrigin, "https://192.168.1.20:8770/"],
+  ["192.168.1.20", pagesOrigin, "https://192.168.1.20:8770/"],
+  ["http://pc:9000", pagesOrigin, "http://pc:9000/"],
+  ["", pagesOrigin, null],
+  ["   ", pagesOrigin, null],
+];
+for (const [input, page, expected] of launcherCases) {
+  const url = guiUrl(input, page.protocol, page);
+  const ok = url === expected;
+  if (!ok) failures += 1;
+  console.log(`${ok ? "ok  " : "FAIL"} launcher ${JSON.stringify(input)} -> ${url}`);
+}
+
 if (parseTarget("", pagesOrigin) !== null) {
   failures += 1;
   console.log("FAIL empty input should return null");
 }
 
-console.log(failures ? `\n${failures} failure(s)` : `\nall ${cases.length} address cases pass`);
+console.log(failures ? `\n${failures} failure(s)` : `\nall ${cases.length + launcherCases.length} address cases pass`);
 process.exit(failures ? 1 : 0);
