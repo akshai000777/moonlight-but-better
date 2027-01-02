@@ -30,6 +30,7 @@ const {
   writeCache,
   formatReport,
   firewallCommand,
+  firewallMediaCommand,
   installerCommand,
 } = require("../src/preflight");
 
@@ -49,11 +50,16 @@ function check(name, ok, detail = "") {
 // suspiciously short, so the fake has to look like the real thing.
 const FILLERS = ["a64multi", "a64multi5", "amv", "asv1", "asv2", "avrp", "avui", "bmp", "cinepak", "cljr", "dnxhd", "dvvideo"];
 
-function fakeRun({ version = "FAKE-1.0", compiled = ["h264_nvenc", "libx264"], encode = {}, devices = "", firewall = "present", tailscale = null, caps = "V.....", rawEncoders = null } = {}) {
+function fakeRun({ version = "FAKE-1.0", compiled = ["h264_nvenc", "libx264"], encode = {}, devices = "", firewall = "present", media = "present", tailscale = null, caps = "V.....", rawEncoders = null } = {}) {
   const calls = [];
   const run = (cmd, args) => {
     calls.push({ cmd, args: [...args], line: `${cmd} ${args.join(" ")}` });
-    if (cmd === "powershell") return `${firewall}\n`;
+    if (cmd === "powershell") {
+      // Both rules are queried in one call, the way probeFirewall does it.
+      const tcp = firewall === "present" ? "True" : "False";
+      const udp = media === "present" ? "True" : "False";
+      return `tcp=${tcp};udp=${udp}\n`;
+    }
     if (cmd === "tailscale") {
       if (!tailscale) throw Object.assign(new Error("not on PATH"), { stderr: "" });
       return typeof tailscale === "string" ? tailscale : JSON.stringify(tailscale);
@@ -264,6 +270,19 @@ async function main() {
     const present = await report({ run: fakeRun({ firewall: "present" }) });
     check("a present rule is not touched", !present.fixes.some((fix) => fix.id === "firewall"));
     check("non-Windows platforms need no firewall work", (await report({ platform: "linux", run: fakeRun() })).firewall.status === "not-needed");
+
+    // The video path is UDP, per program: TCP 8770 alone gets a page that loads
+    // and never shows a picture.
+    const noMedia = await report({ run: fakeRun({ firewall: "present", media: "missing" }) });
+    const mediaFix = noMedia.fixes.find((fix) => fix.id === "firewall-media");
+    check("a missing video rule is a fix", Boolean(mediaFix));
+    check("the video rule allows UDP", /protocol=UDP/.test(mediaFix.command.hint), mediaFix.command?.hint);
+    check("the video rule is per program", /program=/.test(mediaFix.command.hint), mediaFix.command?.hint);
+    check("the video rule needs admin", mediaFix.needsAdmin === true);
+    check("a closed video path fails the check", noMedia.ok === false);
+    check("the media rule is reported in the text", /video missing/.test(formatReport(noMedia).join("\n")));
+    check("a present video rule is left alone", (await report({ run: fakeRun({ media: "present" }) })).fixes.every((fix) => fix.id !== "firewall-media"));
+    check("everything open means ok", (await report({ run: fakeRun({ firewall: "present", media: "present" }) })).ok === true);
   }
 
   /* --------------------------------------------------------------- addresses */
@@ -327,6 +346,11 @@ async function main() {
     check("brew is the macOS installer", installerCommand("darwin").cmd === "brew");
     check("netsh needs admin", firewallCommand(8770, "win32").needsAdmin === true);
     check("no firewall command off Windows", firewallCommand(8770, "linux") === null);
+    const media = firewallMediaCommand("C:\\Program Files\\Moonlight Web Bridge\\node.exe", "win32");
+    check("the media command targets node", /program=C:\\Program Files/.test(media.args.join(" ")), media.args.join(" "));
+    check("the media command covers every profile", media.args.includes("profile=any"));
+    check("the media command is UDP only", media.args.includes("protocol=UDP") && !media.args.includes("protocol=TCP"));
+    check("no media command off Windows", firewallMediaCommand("/usr/bin/node", "linux") === null);
   }
 
   /* --------------------------------------------------------------- wording */

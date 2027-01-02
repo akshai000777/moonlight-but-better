@@ -4,7 +4,7 @@ One `.exe` that installs a working bridge on a clean Windows 11 machine: no
 Node, no ffmpeg, no npm, no build tools. Everything is bundled.
 
 ```
-moonlight-web-bridge-18.3.0-win11-setup.exe
+moonlight-web-bridge-18.3.1-win11-setup.exe
 ├── Moonlight Web Bridge         (Start Menu, Start-up, optional desktop)
 ├── Open Moonlight Web           (opens https://localhost:8770)
 └── Uninstall                    (removes files, the firewall rule and the start-up entry)
@@ -48,7 +48,7 @@ device; a driver is not something an installer should add silently.
 | Task | Default | Effect |
 | --- | --- | --- |
 | Start the bridge automatically when I sign in | on | shortcut in the **All Users** Start-up folder, runs minimised |
-| Open TCP port 8770 in Windows Firewall | on | `netsh advfirewall firewall add rule …` (removed on uninstall) |
+| Open the video path in Windows Firewall | on | TCP 8770 **and** a UDP rule per program for `node.exe` (both removed on uninstall). The UDP one is the video: without it the phone shows *Negotiating video…* forever even though the page loads. |
 | Create a desktop shortcut | on | same as the Start Menu entry |
 
 Both the firewall rule and the All Users start-up shortcut need elevation, so
@@ -73,7 +73,7 @@ CI builds it; nothing is produced locally by accident.
 
 ```bash
 gh workflow run "Windows 11 installer"          # build only, downloads as an artifact
-git tag v18.3.0 && git push origin v18.3.0      # build + attach to the release
+git tag v18.3.1 && git push origin v18.3.1      # build + attach to the release
 ```
 
 `.github/workflows/windows-release.yml` stages `out/stage`, then compiles

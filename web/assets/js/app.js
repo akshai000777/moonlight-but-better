@@ -2,6 +2,7 @@
 
 import { BridgeClient, parseTarget, guiUrl } from "./api.js";
 import { answerOffer } from "./rtc.js";
+import { describeMediaFailure, describeMediaState } from "./diagnose.js";
 import { InputRouter } from "./input.js";
 import { StatsMonitor } from "./stats.js";
 import { loadSettings, saveSettings, rememberTarget } from "./store.js";
@@ -35,6 +36,7 @@ const state = {
   barTimer: null,
   publicUrl: null,
   bundledHost: null,
+  watchdog: null,
 };
 
 /* --------------------------------------------------------------- settings */
@@ -212,6 +214,29 @@ async function connect(event) {
     const stream = new MediaStream();
     state.stream = stream;
 
+    // The media path is the part that can fail silently: signalling is over
+    // HTTP on 8770, but the video arrives over UDP, on a port nothing opened.
+    // Without this watchdog a blocked UDP path looks like an endless spinner
+    // that never explains itself - which is exactly how it presented on an
+    // iPhone the first time.
+    let watchdog = null;
+    const clearWatchdog = () => {
+      clearTimeout(watchdog);
+      watchdog = null;
+    };
+    const failNegotiation = () => {
+      clearWatchdog();
+      const advice = describeMediaFailure({
+        ice: state.rtc?.iceConnectionState,
+        connection: state.rtc?.connectionState,
+        secure: window.isSecureContext !== false,
+      });
+      endSession("");
+      showScreen("connect");
+      showError(advice.title, advice.detail);
+      showNote(advice.note);
+    };
+
     const { pc, sdp } = await answerOffer(offer.sdp, {
       onTrack: (track) => {
         stream.addTrack(track);
@@ -224,22 +249,36 @@ async function connect(event) {
         channel.addEventListener("open", () => attachInput());
       },
       onConnectionState: (connectionState) => {
+        if (connectionState === "connecting" || connectionState === "new") {
+          veil(true, "Negotiating video…");
+        }
+        if (connectionState === "disconnected") setStatus("connecting", "Reconnecting");
         if (connectionState === "connected") {
+          clearWatchdog();
           setStatus("live", "Live");
           veil(false);
         }
         if (connectionState === "failed") {
-          toast("The peer connection failed — is the bridge still running?", "error", 7000);
-          endSession("peer connection failed");
+          failNegotiation();
         }
       },
     });
-
     state.rtc = pc;
+    watchdog = setTimeout(() => {
+      if (state.rtc?.connectionState === "connected") return;
+      failNegotiation();
+    }, 15000);
+    state.watchdog = watchdog;
+
     await client.answer(sdp);
+    // The watchdog may have given up while the answer was in flight; the session
+    // is already torn down in that case and must not be revived here.
+    if (!state.rtc) return;
 
     el.stageTitle.textContent = `${offer.info.source?.label || target.host}`;
-    setStatus("live", "Live");
+    // "Live" is earned by the peer connection, not by a successful POST: the
+    // signalling socket being open says nothing about whether video is flowing.
+    setStatus("connecting", "Connecting");
     showScreen("session");
     rememberTarget(rawHost, token);
 
@@ -334,6 +373,13 @@ function startStats() {
     getChannel: () => state.channel,
     onUpdate: (values) => {
       setHudValues({ ...values, codec: state.info?.codec });
+      // A live session can decay into a stalled one without any event firing on
+      // older iOS. Reflect the media state rather than leaving a "Live" pill on
+      // a frozen picture.
+      const health = describeMediaState({ ice: state.rtc?.iceConnectionState, connection: state.rtc?.connectionState });
+      if (health === "failed") setStatus("error", "Stalled");
+      else if (health === "negotiating") setStatus("connecting", "Reconnecting");
+      else if (health === "live") setStatus("live", "Live");
     },
   });
   state.stats.start();
@@ -359,6 +405,8 @@ function startStageIdleTimer() {
 /* -------------------------------------------------------------- teardown */
 
 function endSession(reason) {
+  clearTimeout(state.watchdog);
+  state.watchdog = null;
   state.stats?.stop();
   state.stats = null;
   state.input?.dispose();

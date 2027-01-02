@@ -85,6 +85,8 @@ Server
   --tunnel <provider>      cloudflared | localtunnel | ngrok | auto        [auto]
   --no-stun                disable STUN (LAN only)
   --stun <url>             STUN server to use (repeatable)
+  --no-ice-lite            run ICE checks from the bridge as well (default: the
+                           browser does, which is what survives Safari)
   --no-input               view-only stream
   --log-level <level>      silent | error | warn | info | debug           [info]
   --save                   persist the current settings
@@ -256,15 +258,34 @@ work; until then, map pad buttons onto keyboard keys in the game itself.
    timestamp rewriting.
 5. The bridge creates the offer (it is the media producer, like a WHEP server),
    the browser answers, and the input data channel is created by the bridge too.
-6. Hardware encoders are tried first and fall back to `libx264` automatically if
-   they cannot open.
+   The offer is held until ICE gathering finishes, so it carries every candidate
+   it will ever have - there is no trickle, so a half-empty offer means the
+   browser has nowhere to send its checks. Both m-lines are bundled onto one
+   transport, and the tracks advertise `a=msid` (Safari will not raise `ontrack`
+   without it).
+6. **ICE-lite.** The browser runs the connectivity checks; the bridge only
+   answers them. This is not an optimisation, it is the fix for phones: a page
+   that never asks for the camera is given opaque mDNS names instead of its real
+   addresses, and those names do not resolve across Tailscale, or past a Windows
+   firewall. `--no-ice-lite` runs the full agent instead.
+7. Hardware encoders are tried first and fall back to `libx264` automatically if
+   they cannot open. Each encoder is probed with the tuned flags and then with a
+   plain set, because a driver can reject one option and take the whole hardware
+   path with it.
 
 ## Tests
 
 ```bash
-npm test              # preflight + tunnel + online hosting + end-to-end session
+npm test              # preflight + tunnel + online hosting + integration + media
 npm run test:unit     # the three that need no capture
 ```
+
+`test/stream.test.js` is the one that would have caught the "Negotiating
+video…" bug: it answers the bridge's real offer with a second WebRTC stack and
+insists that the offer carries ICE candidates, that the peer reaches
+`connected`, and that H.264 RTP actually arrives at the receiving track - once
+with ICE-lite and once without. A session that is merely "connected" is not a
+stream.
 
 `test/preflight.test.js` runs the environment check against a fake ffmpeg that
 advertises encoders it cannot open - the same lie the bundled build tells - and
@@ -276,9 +297,32 @@ no fixes at all, and that a newer ffmpeg on `PATH` wins over the bundled one.
 produced, RTP actually arrives, the data channel round-trips, and a wrong
 pairing code is refused.
 
+## When the picture never appears
+
+Three things have to be true, and they fail in ways that look identical from the
+phone (a spinner that says *Negotiating video…*):
+
+1. **The page loads.** TCP 8770, or the tunnel. If the GUI opens, this is fine.
+2. **The media ports are reachable.** UDP, on ports ICE picked. Windows Firewall
+   does not allow these by default - the TCP rule is not enough - so the
+   installer adds one named *Moonlight Web Bridge (media)*, and
+   `npm run doctor -- --fix` adds the same rule. Without it the bridge's own log
+   can still say `peer state: connected` while the browser never completes.
+3. **The browser accepts the track.** Needs `a=msid` in the offer (see above)
+   and H.264 in the answer.
+
+```bash
+npm run doctor            # "Firewall  tcp present · video present" is what you want
+```
+
+The client no longer spins forever: after 15 s it returns to the connect screen
+and says what it saw (`ICE stayed "checking"`) plus the command to fix it.
+
 ## Limitations
 
 - **LAN only.** No TURN server is configured, so a session will not cross a NAT.
+  ICE-lite additionally requires the *browser* to be able to reach the bridge,
+  which is why the firewall rule exists.
 - Browser-side PLI is ignored: a keyframe is sent every second (`-g fps`), not on
   demand.
 - HEVC and AV1 are not negotiable yet (werift has no H.265 SDP helper).

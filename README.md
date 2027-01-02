@@ -110,6 +110,13 @@ an exposed bridge is not an open door.
 **Fullscreen** is a button on both the connect screen and the player (iOS gets a CSS fallback, since
 Safari exposes no fullscreen API there).
 
+**If the screen says “Negotiating video…” and never moves**, the page reached the bridge (so the port
+and the pairing code are fine) but the video ports did not. Video is UDP, on ports ICE picks, and
+Windows Firewall leaves those closed by default - a TCP rule for 8770 is not enough. The Windows
+installer opens them; from a checkout run `npm start -- --doctor --fix`, or allow the bridge under
+Windows Security → Firewall → Allow an app. The client gives up after 15 s and prints what it saw
+instead of spinning forever.
+
 | Works today | Not yet |
 | --- | --- |
 | H.264 60 fps screen capture, hardware encode, Opus audio | HEVC / AV1 (no SDP helper in werift yet) |
@@ -118,6 +125,7 @@ Safari exposes no fullscreen API there).
 | Pairing code + lockout, self-signed TLS, public tunnel, view-only mode | Multiple simultaneous viewers of one machine |
 | Startup environment check with `--fix` (encoder probe, audio device, port, firewall, labelled LAN/Tailscale URLs) | Automatic TURN relay for strict NATs |
 | Self-contained Windows 11 installer (bundled Node + current ffmpeg, firewall + start-up entries) | Signed installer, auto-update |
+| ICE-lite media path + UDP firewall rule: works on iPhone Safari, over LAN and Tailscale | TURN relay for strict NATs |
 
 ## Downloads
 

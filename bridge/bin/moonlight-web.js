@@ -37,6 +37,8 @@ Server
   --online                 host the GUI publicly through a tunnel
   --tunnel <provider>      cloudflared | localtunnel | ngrok | auto          [auto]
   --no-stun                do not use STUN (LAN only)
+  --no-ice-lite            let the bridge run ICE checks itself (default: the
+                           browser checks, which survives Safari's hidden IPs)
   --stun <url>             STUN server to use (repeatable)   [stun:stun.l.google.com:19302]
   --no-input               view-only stream, no mouse or keyboard injection
   --log-level <level>      silent | error | warn | info | debug                 [info]
@@ -85,6 +87,7 @@ function parseArgs(argv) {
       case "--online": overrides.tunnel = overrides.tunnel || "auto"; break;
       case "--tunnel": overrides.tunnel = next() || "auto"; break;
       case "--no-stun": overrides.stun = "none"; break;
+      case "--no-ice-lite": overrides.iceLite = false; break;
       case "--stun": (stunServers.length ? stunServers : (stunServers = [])).push(next()); break;
       case "--no-input": overrides.input = false; break;
       case "--log-level": overrides.logLevel = next(); break;
@@ -165,6 +168,10 @@ function applyPreflight(report, { config, overrides, log }) {
   }
   if (report.encoder.chosen && String(config.encoder) === "auto") {
     config.encoder = report.encoder.chosen;
+    // Reuse the flag set that passed the probe. Some drivers take the plain
+    // flags and reject the tuned ones, and the session used to find that out by
+    // failing.
+    if (Array.isArray(report.encoder.encoderFlags)) config.encoderFlags = report.encoder.encoderFlags;
   }
   // A Windows PC with no virtual-audio-capturer used to kill the session before
   // a single frame was encoded. Stream video-only instead, and say why.
