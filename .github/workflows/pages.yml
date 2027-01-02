@@ -1,0 +1,94 @@
+name: Deploy web client
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - ".github/workflows/pages.yml"
+  pull_request:
+    paths:
+      - "web/**"
+      - "bridge/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Check the bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Syntax-check every module
+        run: |
+          set -e
+          for file in web/assets/js/*.js web/sw.js; do
+            cp "$file" "/tmp/$(basename "$file" .js).mjs"
+            node --check "/tmp/$(basename "$file" .js).mjs"
+            echo "ok $file"
+          done
+      - name: Address parsing unit test
+        run: node web/test/address.test.mjs
+      - name: Validate the manifest
+        run: node -e "const m=JSON.parse(require('fs').readFileSync('web/manifest.webmanifest','utf8'));if(!m.icons||!m.icons.length)process.exit(1);console.log('manifest ok:',m.icons.length,'icons')"
+      - name: Fail on broken local references
+        run: |
+          set -e
+          node - <<'NODE'
+          const fs = require("fs");
+          const path = require("path");
+          const root = "web";
+          const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+          const refs = [...html.matchAll(/(?:src|href)="([^"#:]+)"/g)].map((m) => m[1]);
+          let bad = 0;
+          for (const ref of refs) {
+            const file = path.join(root, ref.replace(/^\.\//, ""));
+            if (!fs.existsSync(file)) {
+              console.log(`missing: ${ref}`);
+              bad += 1;
+            }
+          }
+          if (bad) process.exit(1);
+          console.log(`${refs.length} local references resolve`);
+          NODE
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+
+  deploy:
+    name: Publish to GitHub Pages
+    if: github.event_name != 'pull_request'
+    needs: verify
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      # Pages has to be switched on once by the repository owner
+      # (Settings -> Pages -> Source: GitHub Actions). Until then this job
+      # reports a notice instead of failing the build.
+      - id: pages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh api "repos/${{ github.repository }}/pages" >/dev/null 2>&1; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=GitHub Pages is off::Enable Settings -> Pages -> Source: GitHub Actions to publish the web client. The bridge serves the same bundle on its own port either way."
+          fi
+      - if: steps.pages.outputs.enabled == 'true'
+        id: deployment
+        uses: actions/deploy-pages@v4

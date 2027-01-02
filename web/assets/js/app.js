@@ -1,0 +1,443 @@
+// Moonlight Web — page orchestration.
+
+import { BridgeClient, parseTarget } from "./api.js";
+import { answerOffer } from "./rtc.js";
+import { InputRouter } from "./input.js";
+import { StatsMonitor } from "./stats.js";
+import { loadSettings, saveSettings, rememberTarget } from "./store.js";
+import {
+  el,
+  setStatus,
+  showScreen,
+  toast,
+  showError,
+  clearError,
+  showNote,
+  busy,
+  veil,
+  hint,
+  setHudVisible,
+  setHudValues,
+  setSegmented,
+  copyToClipboard,
+} from "./ui.js";
+
+const state = {
+  client: null,
+  rtc: null,
+  input: null,
+  stats: null,
+  stream: null,
+  channel: null,
+  info: null,
+  settings: loadSettings(),
+  barTimer: null,
+};
+
+/* --------------------------------------------------------------- settings */
+
+function applySettingsToForm() {
+  const s = state.settings;
+  el.inputHost.value = s.host || "";
+  el.inputToken.value = s.token || "";
+  el.inputBitrate.value = String(Math.round(s.bitrateKbps / 1000));
+  el.outBitrate.textContent = String(Math.round(s.bitrateKbps / 1000));
+  el.switchAudio.checked = Boolean(s.audio);
+  el.switchHud.checked = Boolean(s.showStats);
+  el.switchTouch.checked = Boolean(s.touch);
+  refreshSegments();
+  setHudVisible(Boolean(s.showStats));
+}
+
+function refreshSegments() {
+  const s = state.settings;
+  setSegmented(el.segResolution, (b) => Number(b.dataset.w) === s.width && Number(b.dataset.h) === s.height);
+  setSegmented(el.segFps, (b) => Number(b.dataset.v) === s.fps);
+  setSegmented(el.segCodec, (b) => b.dataset.v === s.codec);
+}
+
+function update(patch) {
+  state.settings = saveSettings(patch);
+  refreshSegments();
+}
+
+function wireSettings() {
+  el.segResolution.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-w]");
+    if (!button) return;
+    update({ width: Number(button.dataset.w), height: Number(button.dataset.h) });
+  });
+
+  el.segFps.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-v]");
+    if (!button) return;
+    update({ fps: Number(button.dataset.v) });
+  });
+
+  el.segCodec.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-v]");
+    if (!button) return;
+    update({ codec: button.dataset.v });
+  });
+
+  el.inputBitrate.addEventListener("input", () => {
+    const mbps = Number(el.inputBitrate.value);
+    el.outBitrate.textContent = String(mbps);
+    update({ bitrateKbps: mbps * 1000 });
+  });
+
+  el.switchAudio.addEventListener("change", () => update({ audio: el.switchAudio.checked }));
+  el.switchTouch.addEventListener("change", () => {
+    update({ touch: el.switchTouch.checked });
+    state.input?.setTouchEnabled(el.switchTouch.checked);
+  });
+  el.switchHud.addEventListener("change", () => {
+    update({ showStats: el.switchHud.checked });
+    setHudVisible(el.switchHud.checked);
+  });
+
+  el.btnSettings.addEventListener("click", () => el.settings.showModal());
+}
+
+/* ----------------------------------------------------------------- connect */
+
+/** If the page is served by the bridge itself, the address is already known. */
+function detectBundledBridge() {
+  const { protocol, hostname, port } = location;
+  if (!/^https?:$/.test(protocol)) return null;
+  if (!port) return null;
+  if (/\.github\.io$|\.pages\.dev$|netlify\.app$|vercel\.app$/.test(hostname)) return null;
+  return location.host;
+}
+
+async function connect(event) {
+  event?.preventDefault();
+  if (state.client) return;
+
+  clearError();
+  showNote("");
+
+  const rawHost = el.inputHost.value.trim() || detectBundledBridge() || "";
+  const token = el.inputToken.value.trim();
+  if (!rawHost) {
+    showError("Enter the bridge address", "It looks like 192.168.1.20:8770");
+    return;
+  }
+  if (!token) {
+    showError("Enter the pairing code", "The bridge prints it when it starts");
+    return;
+  }
+
+  const target = parseTarget(rawHost);
+  if (!target) {
+    showError("That address does not look right", rawHost);
+    return;
+  }
+
+  busy(true);
+  setStatus("connecting", "Connecting");
+  veil(true, "Reaching the bridge…");
+  showScreen("session");
+  el.stageTitle.textContent = `${target.host}:${target.port}`;
+
+  const client = new BridgeClient();
+  state.client = client;
+  client.onClose = (event) => {
+    if (state.client !== client) return;
+    endSession(event.reason || "The bridge closed the connection");
+  };
+
+  try {
+    await client.connect([target.primary.signal, target.alternate.signal]);
+    const welcome = await client.hello();
+    el.stageBadge.hidden = false;
+    el.stageBadge.textContent = `${welcome.hostname} · ${welcome.platform}`;
+
+    if (welcome.input && welcome.input.available === false) {
+      toast("The bridge runs without input injection: the stream is view-only", "info", 6000);
+    }
+
+    veil(true, "Starting capture on the PC…");
+    const settings = state.settings;
+    const offer = await client.start({
+      token,
+      config: {
+        width: settings.width,
+        height: settings.height,
+        fps: settings.fps,
+        bitrateKbps: settings.bitrateKbps,
+        codec: settings.codec,
+        audio: settings.audio,
+      },
+    });
+    state.info = offer.info;
+
+    veil(true, "Negotiating video…");
+    const stream = new MediaStream();
+    state.stream = stream;
+
+    const { pc, sdp } = await answerOffer(offer.sdp, {
+      onTrack: (track) => {
+        stream.addTrack(track);
+        if (el.remote.srcObject !== stream) el.remote.srcObject = stream;
+        startPlayback();
+      },
+      onDataChannel: (channel) => {
+        state.channel = channel;
+        channel.binaryType = "arraybuffer";
+        channel.addEventListener("open", () => attachInput());
+      },
+      onConnectionState: (connectionState) => {
+        if (connectionState === "connected") {
+          setStatus("live", "Live");
+          veil(false);
+        }
+        if (connectionState === "failed") {
+          toast("The peer connection failed — is the bridge still running?", "error", 7000);
+          endSession("peer connection failed");
+        }
+      },
+    });
+
+    state.rtc = pc;
+    await client.answer(sdp);
+
+    el.stageTitle.textContent = `${offer.info.source?.label || target.host}`;
+    setStatus("live", "Live");
+    showScreen("session");
+    rememberTarget(rawHost, token);
+
+    if (offer.info.encoder) {
+      toast(`${offer.info.encoder} · ${offer.info.width}×${offer.info.height} @ ${offer.info.fps} fps`, "success", 3200);
+    }
+    startStats();
+    startStageIdleTimer();
+  } catch (error) {
+    state.client = null;
+    client.close();
+    try {
+      state.rtc?.close();
+    } catch {
+      /* nothing was built */
+    }
+    state.rtc = null;
+    state.channel = null;
+    state.stream = null;
+    el.remote.srcObject = null;
+    busy(false);
+    setStatus("error", "Offline");
+    showScreen("connect");
+    veil(false);
+    if (error.detail) {
+      showError(error.message, error.detail);
+    } else {
+      showError(error.message || "Could not connect");
+    }
+    const message = String(error.detail || error.message || "");
+    if (/certificate|ERR_CERT|self.signed/i.test(message)) {
+      showNote(`Open ${target.primary.origin} in a new tab and accept the certificate once, then try again.`);
+    } else if (/mixed content|ws:/i.test(message)) {
+      showNote(`Your browser blocked the insecure connection. Open ${target.primary.origin} directly instead.`);
+    }
+  } finally {
+    busy(false);
+  }
+}
+
+function startPlayback() {
+  const video = el.remote;
+  const attempt = video.play();
+  if (attempt && typeof attempt.catch === "function") {
+    attempt
+      .then(() => {
+        if (!state.settings.audio) return;
+        video.muted = false;
+        video.play().catch(() => {
+          video.muted = true;
+          toast("Click the picture to enable audio", "info", 5000);
+        });
+      })
+      .catch(() => {
+        toast("Click the picture to start playback", "info");
+      });
+  }
+}
+
+function attachInput() {
+  if (state.input) return;
+  const input = new InputRouter({
+    send: (message) => {
+      const channel = state.channel;
+      if (!channel || channel.readyState !== "open") return;
+      try {
+        channel.send(JSON.stringify(message));
+      } catch {
+        /* channel closed mid-send */
+      }
+    },
+    onPointerLockChange: (locked) => {
+      el.btnInput.setAttribute("aria-pressed", String(locked));
+      hint(!locked);
+    },
+    onGamepadChange: (pad) => {
+      el.stageBadge.hidden = false;
+      el.stageBadge.textContent = `🎮 ${pad.id.slice(0, 26)}`;
+    },
+  });
+  input.attach(el.remote);
+  input.setTouchEnabled(Boolean(state.settings.touch));
+  state.input = input;
+  hint(true);
+}
+
+function startStats() {
+  state.stats?.stop();
+  state.stats = new StatsMonitor({
+    video: el.remote,
+    getPc: () => state.rtc,
+    getChannel: () => state.channel,
+    onUpdate: (values) => {
+      setHudValues({ ...values, codec: state.info?.codec });
+    },
+  });
+  state.stats.start();
+}
+
+let idleListenerBound = false;
+
+function startStageIdleTimer() {
+  const wake = () => {
+    clearTimeout(state.barTimer);
+    el.stageBar.classList.remove("idle");
+    state.barTimer = setTimeout(() => {
+      if (document.pointerLockElement) el.stageBar.classList.add("idle");
+    }, 2600);
+  };
+  if (!idleListenerBound) {
+    document.addEventListener("mousemove", wake);
+    idleListenerBound = true;
+  }
+  wake();
+}
+
+/* -------------------------------------------------------------- teardown */
+
+function endSession(reason) {
+  state.stats?.stop();
+  state.stats = null;
+  state.input?.dispose();
+  state.input = null;
+  const client = state.client;
+  state.client = null;
+  client?.stop();
+  try {
+    state.rtc?.close();
+  } catch {
+    /* already closed */
+  }
+  state.rtc = null;
+  state.channel = null;
+  state.stream = null;
+  el.remote.srcObject = null;
+  el.stageBadge.hidden = true;
+  veil(false);
+  hint(false);
+  showScreen("connect");
+  setStatus("idle", "Offline");
+  busy(false);
+  if (reason) toast(reason, "info");
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+
+/* --------------------------------------------------------------- actions */
+
+function toggleFullscreen() {
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {});
+    return;
+  }
+  const target = document.documentElement;
+  const request = target.requestFullscreen?.({ navigationUI: "hide" });
+  if (request && typeof request.then === "function") {
+    request
+      .then(() => {
+        navigator.keyboard?.lock?.(["Escape"]).catch(() => {});
+      })
+      .catch(() => toast("Fullscreen was blocked by the browser", "error"));
+  }
+}
+
+function wireSessionControls() {
+  el.connectForm.addEventListener("submit", connect);
+
+  el.stage.addEventListener("click", (event) => {
+    if (event.target.closest("button")) return;
+    state.input?.capture();
+  });
+
+  el.btnInput.addEventListener("click", () => {
+    if (document.pointerLockElement) state.input?.release();
+    else state.input?.capture();
+  });
+
+  el.btnHud.addEventListener("click", () => {
+    const next = el.hud.hidden;
+    el.switchHud.checked = next;
+    update({ showStats: next });
+    setHudVisible(next);
+  });
+
+  el.btnFullscreen.addEventListener("click", toggleFullscreen);
+  el.btnDisconnect.addEventListener("click", () => endSession("Disconnected"));
+  el.btnVeilCancel = document.getElementById("btn-veil-cancel");
+  el.btnVeilCancel?.addEventListener("click", () => endSession("Cancelled"));
+
+  window.addEventListener("keydown", (event) => {
+    if (event.target.matches("input, textarea")) return;
+    if (event.key === "f" || event.key === "F") toggleFullscreen();
+    if (event.key === "i" || event.key === "I") {
+      const next = el.hud.hidden;
+      el.switchHud.checked = next;
+      update({ showStats: next });
+      setHudVisible(next);
+    }
+  });
+
+  for (const button of document.querySelectorAll("[data-copy]")) {
+    button.addEventListener("click", async () => {
+      await copyToClipboard(button.dataset.copy);
+      button.textContent = "copied";
+      setTimeout(() => {
+        button.textContent = "copy";
+      }, 1500);
+    });
+  }
+}
+
+/* ------------------------------------------------------------------ boot */
+
+function boot() {
+  wireSettings();
+  wireSessionControls();
+  applySettingsToForm();
+
+  const bundled = detectBundledBridge();
+  if (bundled && !state.settings.host) {
+    el.inputHost.value = bundled;
+    el.hostHelp.textContent = "Prefilled: this page is being served by the bridge.";
+  } else if (state.settings.host) {
+    el.inputHost.value = state.settings.host;
+  }
+
+  if (!window.isSecureContext) {
+    showNote("This page is not a secure context: the browser will block gamepads and keyboard lock. Open the bridge's own HTTPS address for the full experience.");
+  }
+  setStatus("idle", "Offline");
+
+  if ("serviceWorker" in navigator && location.protocol === "https:") {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  }
+}
+
+boot();

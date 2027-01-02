@@ -42,3 +42,7 @@ app/.externalNativeBuild/
 
 # NDK stuff
 .cxx/
+# Moonlight Web bridge (Node)
+bridge/node_modules/
+bridge/**/*.log
+.moonlight-web/

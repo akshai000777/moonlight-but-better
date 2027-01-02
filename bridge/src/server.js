@@ -1,0 +1,272 @@
+"use strict";
+
+const fs = require("node:fs");
+const http = require("node:http");
+const https = require("node:https");
+const os = require("node:os");
+const path = require("node:path");
+const { WebSocketServer } = require("ws");
+const { Session } = require("./session");
+const { createInjector } = require("./inject");
+const { resolveFfmpeg, probeEncoders } = require("./capture");
+const { ensureCertificate } = require("./cert");
+const { createLogger } = require("./log");
+const { getOrCreateToken, localAddresses } = require("./config");
+
+const VERSION = "18.1.0";
+const PROTOCOL = 1;
+const MAX_MESSAGE_BYTES = 512 * 1024;
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".txt": "text/plain; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
+};
+
+function safeJoin(root, urlPath) {
+  const decoded = decodeURIComponent(urlPath.split("?")[0]);
+  const candidate = path.normalize(path.join(root, decoded));
+  if (!candidate.startsWith(path.normalize(root))) return null;
+  return candidate;
+}
+
+function serveStatic(webRoot) {
+  return (req, res) => {
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      res.writeHead(405, { Allow: "GET, HEAD" });
+      res.end();
+      return;
+    }
+    const urlPath = req.url === "/" ? "/index.html" : req.url;
+    let file = safeJoin(webRoot, urlPath);
+    if (!file) {
+      res.writeHead(400).end("Bad request");
+      return;
+    }
+    if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+      // Single page app: unknown paths fall back to the shell.
+      file = path.join(webRoot, "index.html");
+    }
+    fs.readFile(file, (error, data) => {
+      if (error) {
+        res.writeHead(404, { "Content-Type": "text/plain" }).end("Not found");
+        return;
+      }
+      const extension = path.extname(file).toLowerCase();
+      const headers = {
+        "Content-Type": MIME[extension] || "application/octet-stream",
+        "Content-Length": data.length,
+        "Cache-Control": extension === ".html" ? "no-cache" : "public, max-age=300",
+      };
+      if (extension === ".js" || extension === ".css" || extension === ".html") headers["Service-Worker-Allowed"] = "/";
+      res.writeHead(200, headers);
+      if (req.method === "HEAD") res.end();
+      else res.end(data);
+    });
+  };
+}
+
+/**
+ * The bridge: serves the client bundle, upgrades /signal to WebSocket, and
+ * turns an offer into a live stream from this machine.
+ */
+async function createBridge(options = {}) {
+  const log = options.log || createLogger(options.logLevel || "info");
+  const config = options.config || {};
+  const webRoot = options.webRoot || path.join(__dirname, "..", "..", "web");
+
+  const ffmpeg = resolveFfmpeg(config, log);
+  if (!ffmpeg) {
+    throw new Error("ffmpeg not found. Install ffmpeg, or run `npm install` inside bridge/ to use the bundled build.");
+  }
+  const encoders = probeEncoders(ffmpeg.path);
+  log.info(`ffmpeg ${ffmpeg.version} at ${ffmpeg.path}`);
+
+  const injector = createInjector(config, log);
+  const { token, created } = getOrCreateToken(config);
+  if (created) log.info(`Pairing code generated: ${token}`);
+
+  const handler = serveStatic(webRoot);
+  const requestHandler = (req, res) => {
+    if (req.url === "/health") {
+      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ok: true, version: VERSION, protocol: PROTOCOL }));
+      return;
+    }
+    handler(req, res);
+  };
+
+  let server;
+  let scheme = "http";
+  if (config.https) {
+    try {
+      const { cert, key } = ensureCertificate(log);
+      server = https.createServer({ cert, key }, requestHandler);
+      scheme = "https";
+      log.debug("TLS enabled with a self-signed certificate");
+    } catch (error) {
+      log.warn(`Could not enable HTTPS (${error.message}); falling back to HTTP. Browsers will not expose gamepads on plain HTTP.`);
+    }
+  }
+  if (!server) server = http.createServer(requestHandler);
+
+  const wss = new WebSocketServer({ server, path: "/signal", maxPayload: MAX_MESSAGE_BYTES });
+  const sessions = new Set();
+
+  wss.on("connection", (socket, request) => {
+    const remote = request.socket.remoteAddress;
+    log.info(`client connected from ${remote}`);
+    let session = null;
+
+    const reply = (payload) => {
+      if (socket.readyState === 1) socket.send(JSON.stringify(payload));
+    };
+
+    const fail = (message, detail) => {
+      log.warn(`refused: ${message}`);
+      reply({ type: "error", message, detail });
+      socket.close();
+    };
+
+    socket.on("message", async (raw) => {
+      let message;
+      try {
+        message = JSON.parse(String(raw));
+      } catch {
+        reply({ type: "error", message: "Malformed message" });
+        return;
+      }
+
+      if (message.type === "hello") {
+        reply({
+          type: "welcome",
+          protocol: PROTOCOL,
+          version: VERSION,
+          hostname: os.hostname(),
+          platform: process.platform,
+          requiresToken: true,
+          input: { available: injector.name !== "none", backend: injector.name },
+          source: config.source,
+          defaults: {
+            fps: config.fps,
+            bitrateKbps: config.bitrateKbps,
+            width: config.width,
+            height: config.height,
+            audio: config.audio,
+            codec: config.codec === "vp8" ? "vp8" : "h264",
+          },
+        });
+        return;
+      }
+
+      if (message.type === "start") {
+        if (session) {
+          reply({ type: "error", message: "This connection already has a session" });
+          return;
+        }
+        if (String(message.token || "") !== String(token)) {
+          fail("Wrong pairing code", "The code is printed in the bridge terminal and stored in ~/.moonlight-web/token");
+          return;
+        }
+        session = new Session({ config, log, ffmpeg: ffmpeg.path, encoders, injector });
+        sessions.add(session);
+        try {
+          const { sdp, info } = await session.start(message.config || {});
+          reply({ type: "offer", sdp, info });
+        } catch (error) {
+          log.error(`could not start the stream: ${error.message}`);
+          session.stop("start failed");
+          sessions.delete(session);
+          session = null;
+          fail("The stream could not start", error.message);
+        }
+        return;
+      }
+
+      if (message.type === "answer") {
+        if (!session) {
+          reply({ type: "error", message: "Send start before answer" });
+          return;
+        }
+        try {
+          await session.acceptAnswer(message.sdp);
+          reply({ type: "streaming" });
+        } catch (error) {
+          log.error(`failed to apply the answer: ${error.message}`);
+          reply({ type: "error", message: "The browser answer was rejected", detail: error.message });
+        }
+        return;
+      }
+
+      if (message.type === "stats") {
+        reply({ type: "stats", ...(session ? session.stats() : { connection: "none" }) });
+        return;
+      }
+
+      if (message.type === "stop") {
+        if (session) {
+          session.stop("client request");
+          sessions.delete(session);
+          session = null;
+        }
+        reply({ type: "stopped" });
+        return;
+      }
+    });
+
+    socket.on("close", () => {
+      if (session) {
+        session.stop("client disconnected");
+        sessions.delete(session);
+        session = null;
+      }
+      log.info("client disconnected");
+    });
+
+    socket.on("error", (error) => log.debug(`socket error: ${error.message}`));
+  });
+
+  function listen() {
+    return new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(config.port, config.bind, () => {
+        const address = server.address();
+        const urls = [`${scheme}://localhost:${address.port}`];
+        for (const ip of localAddresses()) urls.push(`${scheme}://${ip}:${address.port}`);
+        resolve({ port: address.port, scheme, urls, token });
+      });
+    });
+  }
+
+  async function close() {
+    for (const session of sessions) session.stop("server shutdown");
+    sessions.clear();
+    injector.close();
+    await new Promise((resolve) => wss.close(resolve));
+    await new Promise((resolve) => server.close(resolve));
+  }
+
+  return {
+    server,
+    listen,
+    close,
+    config,
+    token,
+    log,
+    version: VERSION,
+    protocol: PROTOCOL,
+    ffmpeg: ffmpeg.path,
+    injector,
+  };
+}
+
+module.exports = { createBridge, serveStatic, safeJoin, VERSION, PROTOCOL };

@@ -1,0 +1,28 @@
+{
+  "name": "moonlight-web-bridge",
+  "version": "18.1.0",
+  "private": true,
+  "description": "Moonlight Web — streams this PC's screen to a browser over WebRTC",
+  "license": "GPL-3.0",
+  "bin": {
+    "moonlight-web": "bin/moonlight-web.js"
+  },
+  "main": "src/server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node bin/moonlight-web.js",
+    "demo": "node bin/moonlight-web.js --source demo",
+    "test": "node test/integration.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "selfsigned": "^2.4.1",
+    "werift": "^0.29.5",
+    "ws": "^8.18.0"
+  },
+  "optionalDependencies": {
+    "@ffmpeg-installer/ffmpeg": "^1.1.0"
+  }
+}
