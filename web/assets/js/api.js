@@ -97,6 +97,9 @@ export class BridgeClient {
     for (const url of urls) {
       try {
         await this.open(url, timeoutMs);
+        // Remembered so the compatibility picture can open its socket on the
+        // same origin and scheme that actually worked, not the one we guessed.
+        this.signalUrl = url;
         return url;
       } catch (error) {
         lastError = error;

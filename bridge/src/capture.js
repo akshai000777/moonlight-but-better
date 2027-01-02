@@ -290,6 +290,45 @@ function describeSource(config) {
   };
 }
 
+/**
+ * The compatibility picture: MJPEG straight to a pipe.
+ *
+ * Every WebRTC video path in this project depends on the browser's H.264
+ * depacketiser and decoder accepting what werift puts on the wire. When one
+ * refuses - Safari did, for two releases, while happily taking 15 Mbps - there
+ * is no error to read and no frame to show. MJPEG bypasses all of it: each
+ * frame is a complete JPEG, drawn onto a canvas, and Safari's image decoder has
+ * never refused a JPEG.
+ *
+ * Deliberately modest: 30 fps and at most 720p. This is the picture of last
+ * resort, and a phone that could not decode H.264 is not a phone to hand 1080p
+ * JPEGs to at full tilt.
+ */
+function buildMjpegArgs(config) {
+  const input = videoInputArgs(config);
+  const fps = Math.max(5, Math.min(30, Number(config.fps) || 30));
+  const height = Math.max(240, Math.min(720, Number(config.height) || 720));
+  return {
+    args: [
+      "-hide_banner",
+      "-loglevel", "error",
+      "-nostdin",
+      ...input.args,
+      "-an",
+      "-pix_fmt", "yuv420p",
+      "-vf", `scale=-2:${height}`,
+      "-r", String(fps),
+      "-c:v", "mjpeg",
+      "-q:v", "7",
+      "-f", "mjpeg",
+      "pipe:1",
+    ],
+    sourceNote: input.note,
+    fps,
+    height,
+  };
+}
+
 function ffmpegBinName() {
   return process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
 }
@@ -305,6 +344,7 @@ module.exports = {
   resolveFfmpeg,
   probeEncoders,
   buildFfmpegArgs,
+  buildMjpegArgs,
   chooseEncoder,
   describeSource,
   ffmpegBinName,

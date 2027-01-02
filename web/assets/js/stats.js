@@ -100,12 +100,16 @@ export class StatsMonitor {
     let kbps = null;
     let dropped = null;
     let bytes = null;
+    // The decoder's own count. Bytes prove the transport; this proves the
+    // picture, and nothing else does.
+    let framesDecoded = null;
     if (inbound) {
       bytes = inbound.bytes;
       const delta = Math.max(0, inbound.bytes - this.lastBytes);
       this.lastBytes = inbound.bytes;
       kbps = Math.round((delta * 8) / elapsed / 1000);
       dropped = inbound.framesDropped;
+      framesDecoded = inbound.framesDecoded;
     }
 
     const video = this.video;
@@ -118,6 +122,7 @@ export class StatsMonitor {
       bytes,
       rtt: this.rtt,
       dropped,
+      framesDecoded,
       width: video?.videoWidth || 0,
       height: video?.videoHeight || 0,
     });

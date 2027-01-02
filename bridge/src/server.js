@@ -6,6 +6,7 @@ const https = require("node:https");
 const os = require("node:os");
 const path = require("node:path");
 const { WebSocketServer } = require("ws");
+const { MjpegStream } = require("./mjpeg");
 const { Session } = require("./session");
 const { createInjector } = require("./inject");
 const { resolveFfmpeg, probeEncoders } = require("./capture");
@@ -15,7 +16,7 @@ const { getOrCreateToken, localAddresses } = require("./config");
 const { Tunnel } = require("./tunnel");
 const { PairingLimiter } = require("./ratelimit");
 
-const VERSION = "18.3.4";
+const VERSION = "18.3.5";
 const PROTOCOL = 1;
 const MAX_MESSAGE_BYTES = 512 * 1024;
 
@@ -137,7 +138,42 @@ async function createBridge(options = {}) {
   }
   if (!server) server = http.createServer(requestHandler);
 
-  const wss = new WebSocketServer({ server, path: "/signal", maxPayload: MAX_MESSAGE_BYTES });
+  // Two sockets now (signalling and the compatibility picture), so the upgrade is
+  // routed by hand: with two `path`-scoped servers on one HTTP server, whichever
+  // listener runs first aborts a request that is not its own.
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES });
+
+  // The compatibility picture. Same pairing code, different socket, and no
+  // WebRTC anywhere near it: a browser that will not decode the H.264 stream
+  // can still draw a JPEG, and that is the difference between a black stage and
+  // a usable one.
+  const mjpeg = new MjpegStream({ ffmpegPath: ffmpeg.path, config, log });
+  const mjpegWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  server.on("upgrade", (request, socket, head) => {
+    const pathname = new URL(String(request.url || "/"), "http://bridge.invalid").pathname;
+    if (pathname === "/signal") {
+      wss.handleUpgrade(request, socket, head, (ws) => wss.emit("connection", ws, request));
+    } else if (pathname === "/mjpeg") {
+      mjpegWss.handleUpgrade(request, socket, head, (ws) => mjpegWss.emit("connection", ws, request));
+    } else {
+      socket.destroy();
+    }
+  });
+  mjpegWss.on("error", (error) => log.warn(`compatibility picture socket: ${error.message}`));
+  mjpegWss.on("connection", (socket, request) => {
+    const url = new URL(String(request.url || "/mjpeg"), "http://bridge.invalid");
+    const supplied = url.searchParams.get("token") || "";
+    if (String(supplied) !== String(token)) {
+      log.warn("refused: compatibility picture with the wrong pairing code");
+      socket.close(4401, "pairing code");
+      return;
+    }
+    // The config is read at attach time so a viewer that connects after the
+    // session started still gets the session's source, not the defaults.
+    mjpeg.config = { ...config, ...(currentConfig || {}) };
+    mjpeg.attach(socket);
+  });
+  let currentConfig = null;
   // ws re-emits the HTTP server's errors (a busy port, for one) on its own
   // emitter. Without a listener that becomes an uncaught exception, which
   // used to dump a stack trace before listen() could reject with EADDRINUSE.
@@ -195,6 +231,7 @@ async function createBridge(options = {}) {
       }
 
       if (message.type === "start") {
+        currentConfig = message.config || null;
         if (session) {
           reply({ type: "error", message: "This connection already has a session" });
           return;
@@ -310,10 +347,12 @@ async function createBridge(options = {}) {
 
   async function close() {
     if (tunnel) tunnel.stop();
+    mjpeg.dispose();
     for (const session of sessions) session.stop("server shutdown");
     sessions.clear();
     injector.close();
     await new Promise((resolve) => wss.close(resolve));
+    await new Promise((resolve) => mjpegWss.close(resolve));
     await new Promise((resolve) => server.close(resolve));
   }
 
@@ -329,6 +368,7 @@ async function createBridge(options = {}) {
     ffmpeg: ffmpeg.path,
     injector,
     startTunnel,
+    mjpeg,
     publicUrl: () => (tunnel ? tunnel.status()?.url || null : null),
     stun: config.stun || [],
   };

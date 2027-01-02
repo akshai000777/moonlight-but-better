@@ -132,6 +132,9 @@ npm start</pre><button class="copy" type="button" data-copy="cd bridge&#10;npm i
       <section id="screen-session" class="screen session" hidden>
         <div class="stage" id="stage">
           <video id="remote" playsinline autoplay muted></video>
+          <!-- The compatibility picture: JPEG frames drawn onto a canvas, used
+               when the browser's H.264 decoder produces nothing. -->
+          <canvas id="compat" class="compat-canvas" hidden></canvas>
 
           <div class="stage-veil" id="stage-veil" hidden>
             <div class="veil-card glass">
@@ -198,6 +201,12 @@ npm start</pre><button class="copy" type="button" data-copy="cd bridge&#10;npm i
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
         </div>
+
+        <label class="switch">
+          <input id="switch-compat" type="checkbox" />
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+          <span class="switch-text">Compatibility picture<small>JPEG instead of WebRTC video: slower, but it draws on any browser.</small></span>
+        </label>
 
         <div class="field">
           <span class="field-label">Resolution</span>

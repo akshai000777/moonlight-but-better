@@ -32,6 +32,8 @@ export const el = {
   btnInput: $("btn-input"),
   btnHud: $("btn-hud"),
   btnSound: $("btn-sound"),
+  compat: $("compat"),
+  switchCompat: $("switch-compat"),
   btnFullscreen: $("btn-fullscreen"),
   btnFullscreenConnect: $("btn-fullscreen-connect"),
   deviceCta: $("device-cta"),
@@ -102,8 +104,17 @@ export function veil(on, text) {
   if (text) el.veilText.textContent = text;
 }
 
-export function hint(on) {
+/**
+ * The stage hint. A phone has no pointer lock and no Esc key, so "click to
+ * capture the mouse · Esc releases it" is advice a phone cannot follow - it was
+ * shown on every iPhone session while the touch path it needed sat disabled.
+ */
+export function hint(on, { touch = false } = {}) {
   el.inputHint.hidden = !on;
+  if (touch && el.inputHint) {
+    el.inputHint.innerHTML =
+      '<kbd>Drag</kbd> to move the mouse <span class="sep">·</span> <kbd>Tap</kbd> to click';
+  }
 }
 
 export function setHudVisible(on) {
@@ -111,12 +122,13 @@ export function setHudVisible(on) {
   el.btnHud.setAttribute("aria-pressed", String(on));
 }
 
-export function setHudValues({ fps, kbps, rtt, width, height, codec, dropped, player }) {
+export function setHudValues({ fps, kbps, rtt, width, height, codec, dropped, player, compatWidth, compatHeight }) {
   if (player !== undefined) el.hudPlayer.textContent = player;
   if (fps !== undefined) el.hudFps.textContent = `${fps}`;
   if (kbps !== undefined) el.hudKbps.textContent = kbps === null ? "–" : `${(kbps / 1000).toFixed(1)} Mbps`;
   if (rtt !== undefined) el.hudRtt.textContent = rtt === null ? "–" : `${rtt} ms`;
-  if (width && height) el.hudMode.textContent = `${width}×${height}${codec ? ` ${codec.toUpperCase()}` : ""}`;
+  if (compatWidth) el.hudMode.textContent = `${compatWidth}×${compatHeight || "?"} JPEG`;
+  else if (width && height) el.hudMode.textContent = `${width}×${height}${codec ? ` ${codec.toUpperCase()}` : ""}`;
   if (dropped !== undefined && dropped !== null) el.hudDrop.textContent = `${dropped}`;
 }
 

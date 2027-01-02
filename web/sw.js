@@ -6,7 +6,7 @@
  * momentarily unreachable.
  */
 
-const CACHE = "moonlight-web-v6";
+const CACHE = "moonlight-web-v7";
 const SHELL = [
   "./",
   "./index.html",

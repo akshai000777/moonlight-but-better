@@ -50,6 +50,7 @@ jobs:
           node web/test/hidden.test.mjs
           node web/test/stats.test.mjs
           node web/test/playback.test.mjs
+          node web/test/mjpeg.test.mjs
       - name: Bridge unit tests
         run: node bridge/test/tunnel.test.js
       - name: Install bridge dependencies

@@ -110,7 +110,10 @@ export class InputRouter {
 
   capture() {
     if (!this.video) return;
-    const request = this.video.requestPointerLock?.({ unadjustedMovement: true });
+    // iOS Safari has no pointer lock at all. Touch drags are the input path
+    // there, and they must not depend on this succeeding.
+    if (typeof this.video.requestPointerLock !== "function") return;
+    const request = this.video.requestPointerLock({ unadjustedMovement: true });
     if (request && typeof request.catch === "function") {
       // Some browsers reject unadjustedMovement; retry without it.
       request.catch(() => this.video.requestPointerLock());
@@ -173,7 +176,13 @@ export class InputRouter {
     this.touchState.x = event.clientX;
     this.touchState.y = event.clientY;
     this.touchState.moved += Math.abs(dx) + Math.abs(dy);
-    if (dx || dy) this.send({ t: "mouse", dx: dx * 1.6, dy: dy * 1.6 });
+    // A phone shows a 1920-wide desktop on a ~390-pixel stage: dragging across
+    // it should cross the desktop, so scale by the ratio between the decoded
+    // picture and the element showing it.
+    if (dx || dy) {
+      const scale = this.video && this.video.videoWidth ? Math.min(6, Math.max(1, this.video.videoWidth / (this.video.clientWidth || 1))) : 2;
+      this.send({ t: "mouse", dx: Math.round(dx * scale), dy: Math.round(dy * scale) });
+    }
   }
 
   handleTouchEnd(event) {

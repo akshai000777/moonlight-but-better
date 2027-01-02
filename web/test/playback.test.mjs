@@ -115,6 +115,15 @@ check("the video starts muted", /<video[^>]*\bmuted\b/.test(html));
 check("the video autoplays", /<video[^>]*\bautoplay\b/.test(html));
 check("the speaker button exists and starts hidden", /id="btn-sound"[^>]*hidden/.test(html));
 
+// 6. Input on a phone: pointer lock does not exist there, so the touch path has
+//    to be on by default and must not be gated behind a setting.
+const input = readFileSync(join(here, "..", "assets", "js", "input.js"), "utf8");
+const ui = readFileSync(join(here, "..", "assets", "js", "ui.js"), "utf8");
+check("touch input follows a coarse pointer", /coarse[\s\S]{0,120}setTouchEnabled/.test(app) || /matchMedia\("\(pointer: coarse\)"\)/.test(app));
+check("a missing pointer lock is not an error", /typeof this\.video\.requestPointerLock !== "function"\) return/.test(input));
+check("a drag moves the cursor by the picture's scale", /videoWidth[\s\S]{0,120}clientWidth/.test(input));
+check("the hint mentions dragging and tapping", /Drag<\/kbd>/.test(ui) && /Tap<\/kbd>/.test(ui));
+
 if (failures.length) {
   process.stderr.write(`\n${failures.map((line) => `  FAIL  ${line}`).join("\n")}\n\n${passed}/${passed + failures.length} playback checks passed\n`);
   process.exit(1);
