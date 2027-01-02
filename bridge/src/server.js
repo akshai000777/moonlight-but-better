@@ -15,7 +15,7 @@ const { getOrCreateToken, localAddresses } = require("./config");
 const { Tunnel } = require("./tunnel");
 const { PairingLimiter } = require("./ratelimit");
 
-const VERSION = "18.2.0";
+const VERSION = "18.3.0";
 const PROTOCOL = 1;
 const MAX_MESSAGE_BYTES = 512 * 1024;
 
@@ -138,6 +138,10 @@ async function createBridge(options = {}) {
   if (!server) server = http.createServer(requestHandler);
 
   const wss = new WebSocketServer({ server, path: "/signal", maxPayload: MAX_MESSAGE_BYTES });
+  // ws re-emits the HTTP server's errors (a busy port, for one) on its own
+  // emitter. Without a listener that becomes an uncaught exception, which
+  // used to dump a stack trace before listen() could reject with EADDRINUSE.
+  wss.on("error", (error) => log.warn(`signalling server error: ${error.message}`));
   const sessions = new Set();
 
   wss.on("connection", (socket, request) => {

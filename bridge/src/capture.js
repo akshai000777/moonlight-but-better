@@ -227,6 +227,8 @@ function ffmpegBinName() {
 module.exports = {
   PAYLOAD_TYPES,
   H264_FMTP,
+  HW_ENCODERS,
+  ENCODER_FLAGS,
   resolveFfmpeg,
   probeEncoders,
   buildFfmpegArgs,

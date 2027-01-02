@@ -24,8 +24,10 @@ WebRTC. The browser half lives in [`../web`](../web).
 | Node 18 + a browser with WebRTC | Chrome or Edge recommended. |
 
 `npm install` installs an optional `@ffmpeg-installer/ffmpeg` package that ships
-a static ffmpeg per platform. If that fails, install ffmpeg yourself and pass
-`--ffmpeg /path/to/ffmpeg`, or just have `ffmpeg` on `PATH`.
+a static ffmpeg per platform. That build is old, though: on a current NVIDIA
+driver its `h264_nvenc` is advertised and then refuses to open ("unsupported
+param (12)"), and it does not know the modern `-preset p1` name. The startup
+check below finds that out and picks the ffmpeg that actually works.
 
 ## Quick start
 
@@ -86,11 +88,78 @@ Server
   --no-input               view-only stream
   --log-level <level>      silent | error | warn | info | debug           [info]
   --save                   persist the current settings
+
+Environment (checked on every start, installs nothing unless asked)
+  --doctor                 check this PC and exit; 1 if a stream would fail
+  --fix                    with --doctor, install/create what is missing
+  --no-preflight           skip the startup check
 ```
 
 Settings persist in `~/.moonlight-web/config.json`; the pairing code lives in
 `~/.moonlight-web/token` and the self-signed certificate in
 `~/.moonlight-web/{cert,key}.pem`.
+
+## First run: the environment check
+
+Every start begins with a probe of the machine, printed in the banner:
+
+```
+  Encoder   h264_nvenc (hardware)
+  Audio     on (virtual-audio-capturer)
+```
+
+Run it on its own, without starting a server:
+
+```bash
+npm run doctor            # what is missing, and what to do about it
+npm run doctor -- --fix   # install/create whatever is reported missing
+```
+
+`--doctor` exits non-zero when a stream would fail, so it is usable in CI.
+
+**It decides by trying, not by trusting version strings.** For each ffmpeg
+candidate (`--ffmpeg`, the bundled build, `$FFMPEG_PATH`, anything on `PATH`) it
+encodes 0.3 s of a test pattern with the *same flags a session uses* and keeps
+the one that works, preferring hardware. That is the only way to catch the two
+failures that actually happen:
+
+| Symptom | Cause | What the check does |
+| --- | --- | --- |
+| `Unknown preset p1` | ffmpeg older than 4.4 | falls back, then offers to install a current build |
+| `unsupported param (12)` | NVENC too old for the installed driver | same: hardware is skipped, the reason is printed verbatim |
+| session dies on start | Windows has no `virtual-audio-capturer` | runs video-only and says so, instead of failing |
+| `EADDRINUSE` stack trace | another bridge already running | one line, with `--port <n+1>` suggested |
+
+**Nothing is ever installed twice.** Each check is a probe: if a rule exists, a
+device is present, or an encoder opens, it is reported `ok` and left alone.
+`--fix` only acts on what failed, and only for the automatic fixes (ffmpeg via
+`winget` / `brew` / `apt`, and the Windows firewall rule via `netsh`, which needs
+an Administrator shell). Installing the audio device stays manual on purpose -
+it is a DirectShow driver, so the check prints the screen-capture-recorder link
+instead of running an installer silently.
+
+Results are cached in `~/.moonlight-web/preflight.json` for 12 hours, keyed by
+platform, codec, source, port and the ffmpeg candidate paths, so a normal start
+adds no measurable delay. `--doctor` always re-probes; `--no-preflight` skips it.
+
+### Windows first run, in full
+
+```powershell
+cd bridge
+npm install
+npm run doctor            # see what is missing
+npm run doctor -- --fix   # ffmpeg, firewall rule (run as Administrator)
+npm start                 # banner shows the encoder, audio state and labelled URLs
+```
+
+The banner labels every address for what it is, because a bare `100.91.203.101`
+tells nobody anything:
+
+```
+  Open      https://192.168.29.232:8770      LAN (this network)
+            https://100.91.203.101:8770      Tailscale (works anywhere)
+            https://localhost:8770           this PC only
+```
 
 ## Host it online
 
@@ -193,10 +262,16 @@ work; until then, map pad buttons onto keyboard keys in the game itself.
 ## Tests
 
 ```bash
-npm test
+npm test              # preflight + tunnel + online hosting + end-to-end session
+npm run test:unit     # the three that need no capture
 ```
 
-Boots a real bridge on a random port with the demo source, answers as a browser
+`test/preflight.test.js` runs the environment check against a fake ffmpeg that
+advertises encoders it cannot open - the same lie the bundled build tells - and
+asserts that a broken NVENC falls back to `libx264`, that a healthy PC produces
+no fixes at all, and that a newer ffmpeg on `PATH` wins over the bundled one.
+
+`test/integration.js` boots a real bridge on a random port with the demo source, answers as a browser
 (werift), and asserts: the shell is served, the handshake works, an offer is
 produced, RTP actually arrives, the data channel round-trips, and a wrong
 pairing code is refused.

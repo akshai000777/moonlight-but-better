@@ -65,9 +65,17 @@ The same PC, streamed into a browser tab instead of the phone. Two halves:
 ```bash
 cd bridge
 npm install
+npm run doctor     # checks this PC: ffmpeg, encoders, audio device, port, firewall
 npm start          # prints https://<pc-ip>:8770 and a 6-digit pairing code
 npm run demo       # no capture permissions needed: streams a test pattern
 ```
+
+`npm run doctor` is the first thing to run on a new machine. It probes by
+*encoding a test frame*, so it catches the failures version strings hide - a
+bundled ffmpeg whose `h264_nvenc` cannot talk to a current NVIDIA driver, a
+Windows install with no `virtual-audio-capturer`, a port already in use. Add
+`-- --fix` to install what is missing (ffmpeg via winget/brew/apt, the Windows
+firewall rule); anything already present is left alone.
 
 **Hosting.** `.github/workflows/pages.yml` publishes `web/` to GitHub Pages at
 <https://akshai000777.github.io/moonlight-but-better/> (switch Pages on under Settings -> Pages ->
@@ -100,6 +108,7 @@ Safari exposes no fullscreen API there).
 | Relative mouse, keyboard, wheel, touch, up to 16 gamepads detected | Gamepad *injection* (needs ViGEm / `uinput`) |
 | Linux X11 and Windows input backends, macOS best-effort | Wayland sessions, TURN relay for strict NATs |
 | Pairing code + lockout, self-signed TLS, public tunnel, view-only mode | Multiple simultaneous viewers of one machine |
+| Startup environment check with `--fix` (encoder probe, audio device, port, firewall, labelled LAN/Tailscale URLs) | Automatic TURN relay for strict NATs |
 
 ## Downloads
 

@@ -4,6 +4,7 @@
 const os = require("node:os");
 const { resolveConfig, saveConfigFile, saveToken, newToken, DATA_DIR } = require("../src/config");
 const { createLogger } = require("../src/log");
+const { runPreflight, formatReport, applyFixes, classifyHost } = require("../src/preflight");
 
 const HELP = `
 Moonlight Web bridge ${require("../package.json").version}
@@ -40,12 +41,17 @@ Server
   --no-input               view-only stream, no mouse or keyboard injection
   --log-level <level>      silent | error | warn | info | debug                 [info]
   --save                   persist the current settings to ~/.moonlight-web/config.json
+
+Environment (checked on every start, installs nothing unless asked)
+  --doctor                 check this PC and exit; exit code 1 if a stream would fail
+  --fix                    with --doctor, install/create whatever is reported missing
+  --no-preflight           skip the startup check entirely
   --help
 `;
 
 function parseArgs(argv) {
   const overrides = {};
-  const flags = { save: false, resetToken: false, help: false };
+  const flags = { save: false, resetToken: false, help: false, doctor: false, fix: false, noPreflight: false };
   const iceHosts = [];
   let stunServers = [];
 
@@ -83,6 +89,9 @@ function parseArgs(argv) {
       case "--no-input": overrides.input = false; break;
       case "--log-level": overrides.logLevel = next(); break;
       case "--save": flags.save = true; break;
+      case "--doctor": flags.doctor = true; break;
+      case "--fix": flags.fix = true; break;
+      case "--no-preflight": flags.noPreflight = true; break;
       default:
         if (arg.startsWith("--")) {
           process.stderr.write(`Unknown option: ${arg}\n`);
@@ -95,25 +104,75 @@ function parseArgs(argv) {
   return { overrides, flags };
 }
 
-function banner({ scheme, urls, token, source, input, hosting = "LAN only (pass --online to host it publicly)" }) {
+const pad = (text, width) => String(text).padEnd(width, " ");
+
+/**
+ * Each URL gets a label, because "100.91.203.101" means nothing to anyone:
+ * it is the Tailscale address and it only works from another device on the
+ * same tailnet, while the LAN one needs the same Wi-Fi and localhost only ever
+ * works on this PC.
+ */
+function labelledUrls(urls) {
+  return urls.map((url) => {
+    const host = url.replace(/^[a-z]+:\/\//i, "").replace(/:\d+$/, "");
+    return { url, label: classifyHost(host).label };
+  });
+}
+
+function banner({ scheme, urls, token, source, input, hosting = "LAN only (pass --online to host it publicly)", preflight }) {
+  const labelled = labelledUrls(urls);
   const lines = [
     "",
     `  Moonlight Web bridge  ·  ${os.hostname()}`,
-    `  ${"-".repeat(52)}`,
-    `  Open      ${urls[0]}`,
-    ...urls.slice(1).map((url) => `            ${url}`),
+    `  ${"-".repeat(66)}`,
+    `  Open      ${pad(labelled[0].url, 36)}${labelled[0].label}`,
+    ...labelled.slice(1).map((entry) => `            ${pad(entry.url, 36)}${entry.label}`),
     `  Code      ${token}`,
     `  Source    ${source}`,
     `  Input     ${input.name === "none" ? "disabled (view only)" : input.name}`,
     `  Hosting   ${hosting}`,
-    `  ${"-".repeat(52)}`,
+  ];
+  if (preflight) {
+    lines.push(
+      `  Encoder   ${preflight.encoder.hardware ? `${preflight.encoder.chosen} (hardware)` : `${preflight.encoder.chosen || "unknown"} (software)`}`,
+      `  Audio     ${preflight.audio.available ? `on (${preflight.audio.device})` : "off (no capture device - pass --audio to force)"}`,
+    );
+    if (preflight.fixes.length) {
+      lines.push(`  Fixes     ${preflight.fixes.length} thing(s) missing - run "npm run doctor" for details`);
+    }
+  }
+  lines.push(
+    `  ${"-".repeat(66)}`,
     scheme === "https"
       ? `  The certificate is self-signed: accept the browser warning once.`
       : `  Plain HTTP: gamepads and keyboard lock stay disabled. Use HTTPS for the full experience.`,
     `  Keep this window open while you play. Ctrl+C stops the bridge.`,
     "",
-  ];
+  );
   process.stdout.write(`${lines.join("\n")}\n`);
+}
+
+/**
+ * Use what the environment check found, but never override a flag the user
+ * typed. This is the part that makes `npm start` work on a PC whose bundled
+ * ffmpeg cannot open NVENC: the check finds the ffmpeg that can, and the
+ * encoder it actually proved.
+ */
+function applyPreflight(report, { config, overrides, log }) {
+  if (report.ffmpeg.chosen && !overrides.ffmpegPath && report.ffmpeg.chosen !== config.ffmpegPath) {
+    config.ffmpegPath = report.ffmpeg.chosen;
+    log.debug(`using ffmpeg at ${report.ffmpeg.chosen}`);
+  }
+  if (report.encoder.chosen && String(config.encoder) === "auto") {
+    config.encoder = report.encoder.chosen;
+  }
+  // A Windows PC with no virtual-audio-capturer used to kill the session before
+  // a single frame was encoded. Stream video-only instead, and say why.
+  if (!report.audio.available && overrides.audio === undefined && config.audio) {
+    config.audio = false;
+    log.warn(`audio disabled: ${report.audio.note}`);
+  }
+  return report;
 }
 
 async function main() {
@@ -133,15 +192,63 @@ async function main() {
   const log = createLogger(process.argv.includes("--log-level") ? overrides.logLevel : "info");
   const config = resolveConfig(overrides);
 
+  if (flags.doctor) {
+    const report = await runPreflight({ config, log, cache: false });
+    process.stdout.write(`\n${formatReport(report, { colour: Boolean(process.stdout.isTTY) }).join("\n")}\n\n`);
+    if (flags.fix) {
+      if (!report.fixes.length) {
+        process.stdout.write("  Nothing to install - everything the bridge needs is already present.\n\n");
+      } else {
+        const results = applyFixes(report.fixes, { log });
+        for (const result of results) {
+          const state = result.applied ? "done  " : "manual";
+          process.stdout.write(`  ${state}  ${result.id}${result.reason ? `  (${result.reason})` : ""}\n`);
+        }
+        process.stdout.write('\n  Run "npm run doctor" again to confirm.\n\n');
+      }
+    }
+    process.exit(report.ok ? 0 : 1);
+  }
+
   if (flags.save) {
     saveConfigFile(config);
     log.info(`settings saved to ${DATA_DIR}/config.json`);
   }
 
+  // Cheap (cached for 12h) and it decides which ffmpeg and encoder to use.
+  let preflight = null;
+  if (!flags.noPreflight) {
+    try {
+      preflight = await runPreflight({ config, log });
+      applyPreflight(preflight, { config, overrides, log });
+      const blocking = preflight.fixes.filter((fix) => fix.id !== "audio");
+      if (blocking.length) {
+        log.warn(`${blocking.length} environment problem(s) - run "npm run doctor", or "npm run doctor -- --fix" to install what is missing`);
+      }
+    } catch (error) {
+      preflight = null;
+      log.debug(`environment check skipped: ${error.message}`);
+    }
+  }
+
   // Required lazily so --help and --reset-token work before `npm install`.
   const { createBridge } = require("../src/server");
   const bridge = await createBridge({ config, log });
-  const { urls, tunnelReady } = await bridge.listen();
+  let listening;
+  try {
+    listening = await bridge.listen();
+  } catch (error) {
+    if (error && (error.code === "EADDRINUSE" || /EADDRINUSE/.test(String(error.message)))) {
+      process.stderr.write(
+        `\n  Port ${config.port} is already in use - another bridge may still be running.\n` +
+          `  Stop it, or start this one on a free port:  npm start -- --port ${config.port + 1}\n\n`,
+      );
+      await bridge.close().catch(() => {});
+      process.exit(1);
+    }
+    throw error;
+  }
+  const { urls, tunnelReady } = listening;
   banner({
     scheme: urls[0].split(":")[0],
     urls,
@@ -149,6 +256,7 @@ async function main() {
     source: config.source,
     input: bridge.injector,
     hosting: config.tunnel ? "opening a public tunnel…" : undefined,
+    preflight,
   });
 
   if (config.tunnel) {
