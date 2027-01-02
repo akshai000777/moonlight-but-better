@@ -97,53 +97,55 @@ jobs:
           # Runs the real staged node.exe against the real staged ffmpeg.exe, with
           # no npm anywhere: if this passes, a clean Windows 11 box will work.
           #
-          # Everything is inside try/catch and every failure is reported as one
-          # ::error line with the output inline. Job logs cannot always be
-          # downloaded (restricted networks, proxy blocks on the log blob host),
-          # and an annotation is then the only evidence of what went wrong.
-          $ErrorActionPreference = "Stop"
-          function Emit($message) {
-            $flat = ($message -replace "`r?`n", " // ")
-            Write-Host "::error title=Staged bundle failed::$flat"
+          # Every milestone is also reported as an annotation, because job logs
+          # cannot always be downloaded (a proxy blocked the log blob host from
+          # the machine that wrote this) and an annotation is then the only
+          # evidence of how far the step got. Keep the quoting boring: nested
+          # double quotes inside "..." are a parse error, and a parse error fails
+          # the step before a single line of it runs.
+          $ErrorActionPreference = 'Stop'
+          $doctor = ''
+          $direct = ''
+
+          function Note($title, $message) {
+            $flat = ($message -replace "`r?`n", ' / ')
+            Write-Host "::notice title=$title::$flat"
           }
 
-          $doctor = ""
-          $direct = ""
           try {
-            $ffmpeg = "out/stage/ffmpeg.exe"
-            if (-not (Test-Path $ffmpeg)) { throw "the staged ffmpeg.exe does not exist" }
+            $ffmpeg = 'out/stage/ffmpeg.exe'
+            if (-not (Test-Path $ffmpeg)) { throw 'the staged ffmpeg.exe does not exist' }
             $env:FFMPEG_PATH = (Resolve-Path $ffmpeg).Path
-            Write-Host "FFMPEG_PATH=$env:FFMPEG_PATH"
-            Write-Host "staged ffmpeg: $((Get-Item $ffmpeg).Length) bytes"
+            Note 'Smoke 1 of 4' "ffmpeg present: $((Get-Item $ffmpeg).Length) bytes"
 
-            # Does the binary itself run? A shared build would need DLLs beside
-            # it, and that error does not come back through node's spawnSync.
+            # Does the binary itself run? A shared build needs DLLs beside it, and
+            # that error never comes back through node's spawnSync.
             $direct = (& $ffmpeg -hide_banner -version 2>&1 | Out-String)
             $directCode = $LASTEXITCODE
-            Write-Host "direct ffmpeg -version exit: $directCode"
             Write-Host $direct
+            Note 'Smoke 2 of 4' "ffmpeg -version exit $directCode"
 
-            $doctor = (& "out/stage/node.exe" "out/stage/bridge/bin/moonlight-web.js" --doctor 2>&1 | Out-String)
+            $doctor = (& 'out/stage/node.exe' 'out/stage/bridge/bin/moonlight-web.js' --doctor 2>&1 | Out-String)
             $code = $LASTEXITCODE
             Write-Host $doctor
-            Write-Host "doctor exit code: $code"
+            $firstLines = ($doctor -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 3) -join ' / '
+            Note 'Smoke 3 of 4' "doctor exit $code :: $firstLines"
 
             $problems = @()
-            if ($directCode -ne 0) { $problems += "the staged ffmpeg.exe does not run on its own (exit $directCode)" }
-            if ($doctor -match "ffmpeg\s+not found") { $problems += "the check could not use the staged ffmpeg" }
-            if ($doctor -notmatch "Encoder\s+\S") { $problems += "no encoder was chosen" }
-
+            if ($directCode -ne 0) { $problems += 'the staged ffmpeg.exe does not run on its own' }
+            if ($doctor -match 'ffmpeg\s+not found') { $problems += 'the check could not use the staged ffmpeg' }
+            if ($doctor -notmatch 'Encoder\s+\S') { $problems += 'no encoder was chosen' }
             if ($problems.Count -gt 0) {
-              Emit("$($problems -join '; ') ## ffmpeg: $(($direct -split "`r?`n" | Select-Object -First 2) -join ' // ') ## doctor: $doctor")
-              throw ($problems -join "; ")
+              $detail = $problems -join '; '
+              Write-Host "::error title=Staged bundle failed::$detail"
+              throw $detail
             }
-            Write-Host "staged bundle can encode."
+            Note 'Smoke 4 of 4' 'the staged bundle can encode'
+            Write-Host 'staged bundle can encode.'
           } catch {
-            # A thrown assertion above has already been emitted; anything else has
-            # not, and that is exactly the case worth reporting.
-            if ($_.Exception.Message -notmatch "^(the staged|the check|no encoder)") {
-              Emit("$($_.Exception.Message) ## doctor: $doctor ## ffmpeg: $direct")
-            }
+            $reason = $_.Exception.Message -replace "`r?`n", ' / '
+            Write-Host "::error title=Staged bundle failed::$reason"
+            Write-Host $doctor
             exit 1
           }
 
