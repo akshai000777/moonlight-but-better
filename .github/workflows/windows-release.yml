@@ -100,30 +100,38 @@ jobs:
           # The assertion is deliberately narrow - "the bundled ffmpeg is found and
           # can open an encoder" - because --doctor's exit code also folds in the
           # state of the runner's firewall and port 8770, which are not what this
-          # step is about. The whole report is printed either way.
-          $env:FFMPEG_PATH = "$PWD/out/stage/ffmpeg.exe"
+          # step is about. Everything it saw is printed either way.
+          $ffmpeg = "out/stage/ffmpeg.exe"
+          $env:FFMPEG_PATH = (Resolve-Path $ffmpeg).Path
           Write-Host "FFMPEG_PATH=$env:FFMPEG_PATH"
-          Write-Host "staged ffmpeg: $((Get-Item out/stage/ffmpeg.exe).Length) bytes"
+          Write-Host "staged ffmpeg: $((Get-Item $ffmpeg).Length) bytes"
 
-          $report = (& "out/stage/node.exe" "out/stage/bridge/bin/moonlight-web.js" --doctor 2>&1 | Out-String)
+          # Does the binary itself run? A shared build would need DLLs next to it,
+          # and that error does not come back through node's spawnSync.
+          $direct = (& $ffmpeg -hide_banner -version 2>&1 | Out-String)
+          $directCode = $LASTEXITCODE
+          Write-Host "direct ffmpeg -version exit: $directCode"
+          Write-Host $direct
+
+          $doctor = (& "out/stage/node.exe" "out/stage/bridge/bin/moonlight-web.js" --doctor 2>&1 | Out-String)
           $code = $LASTEXITCODE
-          Write-Host $report
+          Write-Host $doctor
           Write-Host "doctor exit code: $code"
 
-          $encoders = (& "out/stage/ffmpeg.exe" -hide_banner -encoders 2>&1 | Out-String)
-          Write-Host ($encoders -split "`n" | Select-String "nvenc|libx264" | Out-String)
-
           $problems = @()
-          if ($report -match "ffmpeg\s+not found") { $problems += "the staged ffmpeg was not found by the check" }
-          if ($report -notmatch "Encoder\s+\S") { $problems += "no encoder was chosen" }
-          if ($report -notmatch "h264_nvenc unavailable") { Write-Host "note: NVENC was not reported as unavailable (a GPU runner?)" }
+          if ($directCode -ne 0) { $problems += "the staged ffmpeg.exe does not run on its own (exit $directCode)" }
+          if ($doctor -match "ffmpeg\s+not found") { $problems += "the check could not use the staged ffmpeg" }
+          if ($doctor -notmatch "Encoder\s+\S") { $problems += "no encoder was chosen" }
 
           if ($problems.Count -gt 0) {
-            $snippet = (($report -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 12) -join ' | ')
-            Write-Host "::error title=Staged bundle check failed::$($problems -join '; ') :: $snippet"
+            # One line, everything, so the reason survives in the check annotation
+            # even where the job log cannot be downloaded (restricted networks).
+            $one = ($direct -split "\r?\n" | Select-Object -First 3) -join " // "
+            $two = ($doctor -split "\r?\n") -join " // "
+            Write-Host "::error title=Staged bundle failed::$($problems -join '; ') ## ffmpeg: $one ## doctor: $two"
             throw ($problems -join "; ")
           }
-          Write-Host "staged bundle can encode: $((($report -split "`n") | Select-String "Encoder" | Out-String).Trim())"
+          Write-Host "staged bundle can encode."
 
       - name: Serve the staged client once
         shell: pwsh
