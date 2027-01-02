@@ -38,6 +38,36 @@ GitHub release.
 * Touchpad toggle button and a settings gear button for the virtual controller
 * Extra virtual-controller preferences wired into `preferences.xml`
 
+## Moonlight Web (browser client)
+
+The same PC, streamed into a browser tab instead of the phone. Two halves:
+
+* [`web/`](web) - a dependency-free PWA client: connect screen, WebRTC player, pointer-lock
+  mouse, keyboard, wheel, gamepad, touch trackpad, live fps / bitrate / RTT overlay, installable,
+  styled with the same AetherStream tokens as the Android overlay.
+* [`bridge/`](bridge) - a Node agent for the gaming PC. Captures the desktop with ffmpeg
+  (NVENC / Quick Sync / AMF / VideoToolbox, falling back to `libx264`), encodes H.264 + Opus, and
+  serves it over WebRTC through `werift`, with an input data channel wired to native injection
+  (SendInput on Windows, `xdotool` on X11, osascript on macOS).
+
+```bash
+cd bridge
+npm install
+npm start          # prints https://<pc-ip>:8770 and a 6-digit pairing code
+npm run demo       # no capture permissions needed: streams a test pattern
+```
+
+The client is also published to GitHub Pages by `.github/workflows/pages.yml`. Note that a page
+served over HTTPS cannot open a `ws://` socket to a LAN address, so for real play use the copy the
+bridge serves itself (`https://<pc-ip>:8770`) - it is the same bundle.
+
+| Works today | Not yet |
+| --- | --- |
+| H.264 60 fps screen capture, hardware encode, Opus audio | HEVC / AV1 (no SDP helper in werift yet) |
+| Relative mouse, keyboard, wheel, touch, up to 16 gamepads detected | Gamepad *injection* (needs ViGEm / `uinput`) |
+| Linux X11 and Windows input backends, macOS best-effort | Wayland sessions, NAT traversal (LAN only) |
+| Pairing code, self-signed TLS, view-only mode | Multiple simultaneous viewers of one machine |
+
 ## Downloads
 
 Every push to `main` builds the app and publishes it under

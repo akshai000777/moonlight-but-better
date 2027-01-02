@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#07090D" />
+    <title>Moonlight Web · your PC in this tab</title>
+    <meta name="description" content="Stream your PC to this browser over WebRTC, from a bridge you run yourself." />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+    <link rel="stylesheet" href="./assets/styles.css" />
+  </head>
+  <body>
+    <div class="aurora" aria-hidden="true"></div>
+
+    <header class="topbar glass">
+      <a class="brand" href="./" aria-label="Moonlight Web home">
+        <svg class="brand-glyph" viewBox="0 0 32 32" aria-hidden="true">
+          <circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" stroke-opacity=".35" stroke-width="1.5" />
+          <path d="M13 10.5 23 16l-10 5.5z" fill="currentColor" />
+        </svg>
+        <span class="brand-name">Moonlight<span class="brand-dim">Web</span></span>
+      </a>
+      <div class="topbar-right">
+        <span id="status-pill" class="pill" data-state="idle"><i class="dot"></i><span id="status-text">Offline</span></span>
+        <button id="btn-settings" class="icon-btn" type="button" title="Stream settings" aria-label="Stream settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5A3.5 3.5 0 1 0 12 8.5a3.5 3.5 0 0 0 0 7Z" /><path d="M19.4 13.5a7.7 7.7 0 0 0 0-3l2-1.4-2-3.4-2.3 1a7.6 7.6 0 0 0-2.6-1.5L14 2.6h-4l-.5 2.6a7.6 7.6 0 0 0-2.6 1.5l-2.3-1-2 3.4 2 1.4a7.7 7.7 0 0 0 0 3l-2 1.4 2 3.4 2.3-1a7.6 7.6 0 0 0 2.6 1.5l.5 2.6h4l.5-2.6a7.6 7.6 0 0 0 2.6-1.5l2.3 1 2-3.4z" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <!-- ---------------------------------------------------------------- -->
+      <section id="screen-connect" class="screen">
+        <div class="hero">
+          <p class="eyebrow">WebRTC · self-hosted bridge</p>
+          <h1>Your gaming PC,<br /><span class="accent">in this tab.</span></h1>
+          <p class="lede">
+            Moonlight Web talks to a small bridge program running on your PC. The bridge captures the desktop,
+            encodes it, and hands it to this page as a plain WebRTC track — no plugin, no install here.
+          </p>
+        </div>
+
+        <div class="connect-grid">
+          <form id="connect-form" class="panel glass" autocomplete="off">
+            <div class="panel-head">
+              <h2>Connect</h2>
+              <span class="panel-hint">Same network, no cloud</span>
+            </div>
+
+            <label class="field">
+              <span class="field-label">Bridge address</span>
+              <input id="input-host" name="host" type="text" inputmode="url" spellcheck="false" placeholder="192.168.1.20:8770" />
+              <span class="field-help" id="host-help">IP and port printed by the bridge.</span>
+            </label>
+
+            <label class="field">
+              <span class="field-label">Pairing code</span>
+              <input id="input-token" name="token" type="text" inputmode="numeric" maxlength="12" placeholder="6 digits" />
+              <span class="field-help">Shown in the bridge terminal as <code>Code</code>.</span>
+            </label>
+
+            <div class="row">
+              <button id="btn-connect" class="btn btn-primary" type="submit">
+                <span class="btn-label">Connect</span>
+                <span class="spinner" aria-hidden="true"></span>
+              </button>
+              <button id="btn-fullscreen-connect" class="btn btn-ghost" type="button">Fullscreen</button>
+            </div>
+
+            <p id="connect-error" class="alert" role="alert" hidden></p>
+            <p id="connect-note" class="note" hidden></p>
+          </form>
+
+          <aside class="panel glass panel-quiet">
+            <div class="panel-head">
+              <h2>Start the bridge</h2>
+              <span class="panel-hint">One time, on the PC</span>
+            </div>
+            <ol class="steps">
+              <li><span class="step-n">1</span><div><strong>Install Node 18+</strong> and ffmpeg on the gaming PC.</div></li>
+              <li><span class="step-n">2</span><div><strong>Run the bridge</strong> from this repository:<pre class="code" id="cmd-bridge">cd bridge
+npm install
+npm start</pre><button class="copy" type="button" data-copy="cd bridge&#10;npm install&#10;npm start">copy</button></div></li>
+              <li><span class="step-n">3</span><div><strong>Open the URL it prints</strong>, accept the self-signed certificate once, then paste the code here.</div></li>
+            </ol>
+            <p class="note">
+              Test the whole pipeline without a game: <code>npm run demo</code> streams a test pattern from the same bridge.
+            </p>
+          </aside>
+        </div>
+
+        <div class="feature-row">
+          <div class="feature"><h3>Low latency by design</h3><p>H.264 with hardware encoding (NVENC, Quick Sync, AMF, VideoToolbox) and a zero-jitter decode path in the browser.</p></div>
+          <div class="feature"><h3>Mouse, keyboard, gamepad</h3><p>Pointer lock gives the PC raw relative motion; gamepads appear through the Gamepad API and are forwarded live.</p></div>
+          <div class="feature"><h3>Nothing leaves your LAN</h3><p>The media is a direct WebRTC peer connection. No account, no relay, no telemetry.</p></div>
+        </div>
+      </section>
+
+      <!-- ---------------------------------------------------------------- -->
+      <section id="screen-session" class="screen session" hidden>
+        <div class="stage" id="stage">
+          <video id="remote" playsinline autoplay muted></video>
+
+          <div class="stage-veil" id="stage-veil" hidden>
+            <div class="veil-card glass">
+              <span class="spinner lg" aria-hidden="true"></span>
+              <p id="veil-text">Negotiating the stream…</p>
+              <button id="btn-veil-cancel" class="btn btn-ghost small" type="button">Cancel</button>
+            </div>
+          </div>
+
+          <div class="hint" id="input-hint" hidden>
+            <kbd>Click</kbd> to capture the mouse <span class="sep">·</span> <kbd>Esc</kbd> releases it
+          </div>
+
+          <div class="hud glass" id="hud" hidden>
+            <div class="hud-stat"><span class="hud-label">FPS</span><span class="hud-value" id="hud-fps">–</span></div>
+            <div class="hud-stat"><span class="hud-label">Video</span><span class="hud-value" id="hud-kbps">–</span></div>
+            <div class="hud-stat"><span class="hud-label">RTT</span><span class="hud-value" id="hud-rtt">–</span></div>
+            <div class="hud-stat"><span class="hud-label">Mode</span><span class="hud-value" id="hud-mode">–</span></div>
+            <div class="hud-stat"><span class="hud-label">Dropped</span><span class="hud-value" id="hud-drop">–</span></div>
+          </div>
+
+          <div class="stage-bar glass" id="stage-bar">
+            <div class="stage-info">
+              <span class="live"><i></i>LIVE</span>
+              <span id="stage-title" class="stage-title">—</span>
+              <span id="stage-badge" class="badge" hidden></span>
+            </div>
+            <div class="stage-actions">
+              <button class="icon-btn" id="btn-input" type="button" title="Capture mouse" aria-label="Capture mouse">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v7" /><rect x="7" y="2.5" width="10" height="19" rx="5" /></svg>
+              </button>
+              <button class="icon-btn" id="btn-hud" type="button" title="Toggle stats" aria-label="Toggle stats">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2" /></svg>
+              </button>
+              <button class="icon-btn" id="btn-fullscreen" type="button" title="Fullscreen (F)" aria-label="Fullscreen">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+              </button>
+              <button class="icon-btn danger" id="btn-disconnect" type="button" title="Disconnect" aria-label="Disconnect">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ------------------------------------------------------------------ -->
+    <dialog id="settings" class="sheet glass">
+      <form method="dialog" class="sheet-form">
+        <div class="panel-head">
+          <h2>Stream settings</h2>
+          <button class="icon-btn" value="close" aria-label="Close">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
+        </div>
+
+        <div class="field">
+          <span class="field-label">Resolution</span>
+          <div class="seg" id="seg-resolution" role="tablist">
+            <button type="button" data-w="1280" data-h="720">720p</button>
+            <button type="button" data-w="1920" data-h="1080">1080p</button>
+            <button type="button" data-w="2560" data-h="1440">1440p</button>
+            <button type="button" data-w="3840" data-h="2160">4K</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="field-label">Frame rate</span>
+          <div class="seg" id="seg-fps">
+            <button type="button" data-v="30">30</button>
+            <button type="button" data-v="60">60</button>
+            <button type="button" data-v="90">90</button>
+            <button type="button" data-v="120">120</button>
+          </div>
+        </div>
+
+        <label class="field">
+          <span class="field-label">Bitrate <output id="out-bitrate">20</output> Mbps</span>
+          <input id="input-bitrate" type="range" min="2" max="100" step="1" value="20" />
+        </label>
+
+        <div class="field">
+          <span class="field-label">Codec</span>
+          <div class="seg" id="seg-codec">
+            <button type="button" data-v="h264">H.264</button>
+            <button type="button" data-v="vp8">VP8</button>
+          </div>
+        </div>
+
+        <label class="switch">
+          <input id="switch-audio" type="checkbox" />
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+          <span class="switch-text">Stream audio</span>
+        </label>
+
+        <label class="switch">
+          <input id="switch-hud" type="checkbox" />
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+          <span class="switch-text">Show stats overlay</span>
+        </label>
+
+        <label class="switch">
+          <input id="switch-touch" type="checkbox" />
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+          <span class="switch-text">Touch input (drag = mouse, tap = click)</span>
+        </label>
+
+        <p class="note" id="settings-note">Settings apply the next time you connect.</p>
+        <button class="btn btn-primary" value="close">Done</button>
+      </form>
+    </dialog>
+
+    <div id="toasts" class="toasts" aria-live="polite"></div>
+
+    <script type="module" src="./assets/js/app.js"></script>
+  </body>
+</html>
