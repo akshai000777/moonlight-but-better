@@ -24,31 +24,52 @@ public class DigitalPad extends VirtualControllerElement {
         float centerY = height / 2.0f;
         float radius = Math.min(width, height) / 2.0f;
 
-        // Draw background
+        // Frosted glass plate behind the cross
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(getDefaultColor());
-        canvas.drawCircle(centerX, centerY, radius - 2, paint);
+        paint.setColor(applyOpacity(0x40101419));
+        canvas.drawCircle(centerX, centerY, radius, paint);
 
-        // Draw border
         paint.setStyle(Paint.Style.STROKE);
-        paint.setColor(applyOpacity(Color.WHITE));
-        paint.setStrokeWidth(getDefaultStrokeWidth());
-        canvas.drawCircle(centerX, centerY, radius - 2, paint);
+        paint.setStrokeWidth(getDefaultStrokeWidth() * 0.6f);
+        paint.setColor(applyOpacity(0x33FFFFFF));
+        canvas.drawCircle(centerX, centerY, radius, paint);
 
-        // Draw DPAD text
+        float armLength = radius * 0.86f;
+        float armWidth = radius * 0.5f;
+        float corner = armWidth * 0.34f;
+
+        drawArm(canvas, centerX - armWidth / 2f, centerY - armLength,
+                centerX + armWidth / 2f, centerY, corner, upPressed);
+        drawArm(canvas, centerX - armWidth / 2f, centerY,
+                centerX + armWidth / 2f, centerY + armLength, corner, downPressed);
+        drawArm(canvas, centerX - armLength, centerY - armWidth / 2f,
+                centerX, centerY + armWidth / 2f, corner, leftPressed);
+        drawArm(canvas, centerX, centerY - armWidth / 2f,
+                centerX + armLength, centerY + armWidth / 2f, corner, rightPressed);
+
+        // Centre pivot
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(applyOpacity(Color.WHITE));
-        paint.setTextSize(radius * 0.4f);
-        paint.setTextAlign(Paint.Align.CENTER);
-        float yOffset = (paint.descent() + paint.ascent()) / 2;
-        canvas.drawText("DPAD", centerX, centerY - yOffset, paint);
+        paint.setColor(applyOpacity(0x66101419));
+        canvas.drawCircle(centerX, centerY, armWidth * 0.30f, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(getDefaultStrokeWidth() * 0.5f);
+        paint.setColor(applyOpacity(0x55FFFFFF));
+        canvas.drawCircle(centerX, centerY, armWidth * 0.30f, paint);
+    }
 
-        // Draw directional indicators
-        paint.setTextSize(radius * 0.3f);
-        canvas.drawText("U", centerX, radius * 0.3f, paint);
-        canvas.drawText("D", centerX, height - radius * 0.1f, paint);
-        canvas.drawText("L", radius * 0.3f, centerY - yOffset, paint);
-        canvas.drawText("R", width - radius * 0.3f, centerY - yOffset, paint);
+    private void drawArm(Canvas canvas, float left, float top, float right, float bottom,
+                         float corner, boolean pressed) {
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(pressed ? getPressedColor() : getDefaultColor());
+        canvas.drawRoundRect(left, top, right, bottom, corner, corner, paint);
+
+        paint.setColor(applyOpacity(pressed ? 0x33FFFFFF : 0x26FFFFFF));
+        canvas.drawRoundRect(left + 2f, top + 2f, right - 2f, bottom - 2f, corner, corner, paint);
+
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(getDefaultStrokeWidth() * 0.5f);
+        paint.setColor(applyOpacity(pressed ? AetherTheme.PRIMARY : 0x44FFFFFF));
+        canvas.drawRoundRect(left, top, right, bottom, corner, corner, paint);
     }
 
     @Override

@@ -12,6 +12,8 @@ import com.limelight.binding.input.touch.RelativeTouchContext;
 import com.limelight.binding.input.driver.UsbDriverService;
 import com.limelight.binding.input.evdev.EvdevListener;
 import com.limelight.binding.input.touch.TouchContext;
+import com.limelight.binding.input.virtual_controller.AetherOverlay;
+import com.limelight.binding.input.virtual_controller.AetherSettings;
 import com.limelight.binding.input.virtual_controller.VirtualController;
 import com.limelight.binding.video.CrashListener;
 import com.limelight.binding.video.MediaCodecDecoderRenderer;
@@ -112,6 +114,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private ControllerHandler controllerHandler;
     private KeyboardTranslator keyboardTranslator;
     private VirtualController virtualController;
+    private AetherOverlay aetherOverlay;
 
     private PreferenceConfiguration prefConfig;
     private SharedPreferences tombstonePrefs;
@@ -511,6 +514,18 @@ public class Game extends Activity implements SurfaceHolder.Callback,
                     this);
             virtualController.refreshLayout();
             virtualController.show();
+
+            // AetherStream overlay chrome: mode dock (Control / Keyboard / 3D Pad)
+            if (AetherSettings.isOverlayEnabled(this)) {
+                try {
+                    aetherOverlay = new AetherOverlay(this, virtualController,
+                            (FrameLayout) streamView.getParent());
+                    aetherOverlay.attach();
+                } catch (Exception e) {
+                    LimeLog.warning("Unable to attach the Aether overlay: " + e);
+                    aetherOverlay = null;
+                }
+            }
         }
 
         if (prefConfig.usbDriver) {
@@ -1081,6 +1096,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         SpinnerDialog.closeDialogs(this);
         Dialog.closeDialogs();
+
+        if (aetherOverlay != null) {
+            aetherOverlay.detach();
+            aetherOverlay = null;
+        }
 
         if (virtualController != null) {
             virtualController.hide();

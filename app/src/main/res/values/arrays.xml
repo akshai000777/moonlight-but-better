@@ -137,4 +137,59 @@
         <item>right</item>
         <item>left</item>
     </string-array>
+
+    <string-array name="aether_keyboard_size_entries" translatable="false">
+        <item>60% deck</item>
+        <item>75% deck</item>
+        <item>Full width</item>
+    </string-array>
+    <string-array name="aether_keyboard_size_values" translatable="false">
+        <item>60</item>
+        <item>75</item>
+        <item>100</item>
+    </string-array>
+    <string-array name="aether_keyboard_theme_entries" translatable="false">
+        <item>Graphite</item>
+        <item>Cream</item>
+        <item>Aluminium</item>
+        <item>Midnight</item>
+    </string-array>
+    <string-array name="aether_keyboard_theme_values" translatable="false">
+        <item>graphite</item>
+        <item>cream</item>
+        <item>aluminium</item>
+        <item>midnight</item>
+    </string-array>
+    <string-array name="aether_controller_mode_entries" translatable="false">
+        <item>Full controller</item>
+        <item>Driving rig</item>
+    </string-array>
+    <string-array name="aether_controller_mode_values" translatable="false">
+        <item>full</item>
+        <item>driving</item>
+    </string-array>
+    <string-array name="aether_controller_skin_entries" translatable="false">
+        <item>Carbon</item>
+        <item>Midnight</item>
+        <item>White</item>
+        <item>Glass</item>
+    </string-array>
+    <string-array name="aether_controller_skin_values" translatable="false">
+        <item>carbon</item>
+        <item>midnight</item>
+        <item>white</item>
+        <item>glass</item>
+    </string-array>
+    <string-array name="aether_controller_scale_entries" translatable="false">
+        <item>75%</item>
+        <item>85%</item>
+        <item>100%</item>
+        <item>115%</item>
+    </string-array>
+    <string-array name="aether_controller_scale_values" translatable="false">
+        <item>75</item>
+        <item>85</item>
+        <item>100</item>
+        <item>115</item>
+    </string-array>
 </resources>

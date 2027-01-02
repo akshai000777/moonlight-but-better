@@ -1,13 +1,37 @@
 # Moonlight But Better
 
 An unofficial Android client fork of [Moonlight](https://github.com/moonlight-stream/moonlight-android)
-(GameStream / NVIDIA GameStream client), based on Moonlight Android **12.2**.
+(GameStream / NVIDIA GameStream client), based on Moonlight Android **12.2**, now shipping the
+**AetherStream overlay UI** as version **18.0**.
 
 This repository contains the full Android project extracted from `src.rar`, wired up with the
 Gradle build files it needs, plus a CI pipeline that builds the APKs and publishes them as a
 GitHub release.
 
 ## What this fork adds on top of upstream Moonlight 12.2
+
+### AetherStream overlay (18.0)
+
+* **Glass mode dock** - frosted thumb-arc dock with Control / Keyboard / 3D Pad modes
+  (`AetherOverlay`, `AetherDock`, `GlassPodDrawable`, `AetherTheme`)
+* **Restyled Control Mode** - the on-screen controller redrawn with glass wells, convex keycaps,
+  cyan rim lights, per-button colours and haptic press feedback (`DigitalButton`, `AnalogStick`,
+  `DigitalPad`)
+* **Keyboard Mode** - skeuomorphic hardware keyboard deck: brushed deck plate, sculpted 44dp
+  keycaps with a 2dp press sink and cyan underglow, sticky Ctrl/Shift/Alt/Win latching, F-row,
+  arrows, Full 75% vs Game-keys layouts, 60/75/full deck sizes and Graphite / Cream / Aluminium /
+  Midnight finishes (`KeyboardDeckView`, `AetherKeyboardOverlay`). Keys are translated through
+  Moonlight's `KeyboardTranslator`, so they type on the host PC
+* **3D Controller Mode** - photoreal interactive gamepad with a **Full Controller** layout
+  (sticks, d-pad, ABXY diamond, bumpers/triggers, centre pods) and a **Driving** rig (245dp
+  steering wheel with degree readout, throttle/brake pedals with travel fill, gear paddles,
+  handbrake, look-around swipe zone), switchable with a 240ms morph, four body finishes and a
+  size scale (`Controller3DPadView`, `Controller3DOverlay`)
+* **New settings** - "Aether overlay" category in Stream Settings: glass overlay toggle, haptics,
+  Keyboard Mode toggle, deck size/finish, sticky modifiers, 3D controller enable, layout, finish
+  and size
+
+### Earlier fork features
 
 * On-screen keyboard overlay (`KeyboardOverlayHelper`, `KeyboardButton`)
 * Editable on-screen controller layout (`OscEditActivity`, `activity_osc_edit.xml`)
@@ -21,14 +45,14 @@ Every push to `main` builds the app and publishes it under
 
 | File | What it is |
 | --- | --- |
-| `MoonlightButBetter-12.2-nonRoot-release.apk` | Minified release build, signed with the CI key, package `com.limelight.unofficial` |
-| `MoonlightButBetter-12.2-nonRoot-debug.apk` | Debug build (only published when the release build fails), package `com.limelight.debug` |
+| `MoonlightButBetter-18.0-nonRoot-release.apk` | Minified release build, signed with the CI key, package `com.limelight.unofficial` |
+| `MoonlightButBetter-18.0-nonRoot-debug.apk` | Debug build (only published when the release build fails), package `com.limelight.debug` |
 | `SHA256SUMS.txt` / `APK-VERIFY.txt` | Checksums and the `apksigner` / `aapt2` verification report for the uploaded APKs |
 
 Sideload with:
 
 ```bash
-adb install -r MoonlightButBetter-12.2-nonRoot-release.apk
+adb install -r MoonlightButBetter-18.0-nonRoot-release.apk
 ```
 
 Minimum Android 5.0 (API 21). The app installs side by side with the official Moonlight app.
@@ -70,7 +94,7 @@ export MB_RELEASE_KEY_PASSWORD=...
 1. Installs JDK 21, Android SDK platform 37, build-tools 37 and NDK 29.0.14206865
 2. Restores (or creates once, and commits back) the release signing key
 3. Builds `assembleNonRootRelease`, falling back to `assembleNonRootDebug`
-4. Uploads the APKs as workflow artifacts and attaches them to a `v12.2-build.N` release
+4. Uploads the APKs as workflow artifacts and attaches them to a `v18.0-build.N` release
 
 ## License
 

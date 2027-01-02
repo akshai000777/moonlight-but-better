@@ -281,6 +281,11 @@ public abstract class VirtualControllerElement extends View {
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (virtualController.getControllerMode() == VirtualController.ControllerMode.Active) {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN
+                    && AetherSettings.isHapticsEnabled(getContext())) {
+                performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY,
+                        android.view.HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+            }
             return onElementTouchEvent(event);
         }
 
