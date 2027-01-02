@@ -94,19 +94,24 @@ async function main() {
       bitrateKbps: 1500,
       audio: true,
       input: false,
+      stun: "none",
       iceHosts: ["127.0.0.1"],
+      // An unusable provider must degrade to LAN-only, never crash the server.
+      tunnel: "bogus",
     },
     { configFile: path.join(__dirname, "no-such-config.json") },
   );
 
   const bridge = await createBridge({ config, log, webRoot: path.join(__dirname, "..", "..", "web") });
-  const { port } = await bridge.listen();
+  const { port, tunnelReady } = await bridge.listen();
   process.stdout.write(`\nBridge on 127.0.0.1:${port} (code ${bridge.token})\n\n`);
 
   const index = await get(`http://127.0.0.1:${port}/`);
   check("serves the client shell", index.status === 200 && /<html/i.test(index.body), `${index.body.length} bytes`);
   const health = await get(`http://127.0.0.1:${port}/health`);
-  check("health endpoint", health.status === 200 && JSON.parse(health.body).ok === true);
+  const healthBody = JSON.parse(health.body);
+  check("health endpoint", health.status === 200 && healthBody.ok === true);
+  check("health reports LAN-only hosting", healthBody.online === false && healthBody.publicUrl === null, `stun servers: ${healthBody.stun}`);
 
   // --- signalling ----------------------------------------------------------
   const client = connect(`ws://127.0.0.1:${port}/signal`);
@@ -173,6 +178,9 @@ async function main() {
   await intruder.open();
   intruder.send({ type: "start", token: "000000000" });
   const refusal = await intruder.next("error", 5000);
+  const tunnelResult = await tunnelReady;
+  check("a broken tunnel request degrades to LAN-only", tunnelResult === null);
+
   check("rejects a wrong pairing code", Boolean(refusal), refusal ? refusal.message : "no reply");
   intruder.close();
 

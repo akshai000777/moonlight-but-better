@@ -33,6 +33,8 @@ const state = {
   info: null,
   settings: loadSettings(),
   barTimer: null,
+  publicUrl: null,
+  bundledHost: null,
 };
 
 /* --------------------------------------------------------------- settings */
@@ -103,13 +105,40 @@ function wireSettings() {
 
 /* ----------------------------------------------------------------- connect */
 
-/** If the page is served by the bridge itself, the address is already known. */
-function detectBundledBridge() {
+// Static hosts that only ever serve these files; a bridge is never there.
+const HOSTED_SUFFIXES = /\.github\.io$|\.pages\.dev$|netlify\.app$|\.vercel\.app$/;
+
+/** Cheap synchronous guess: an explicit port means it is very likely the bridge. */
+function bundledCandidate() {
   const { protocol, hostname, port } = location;
   if (!/^https?:$/.test(protocol)) return null;
-  if (!port) return null;
-  if (/\.github\.io$|\.pages\.dev$|netlify\.app$|vercel\.app$/.test(hostname)) return null;
-  return location.host;
+  if (HOSTED_SUFFIXES.test(hostname)) return null;
+  return port ? location.host : null;
+}
+
+/**
+ * Definitive answer: ask the origin for /health. This is what makes a tunnel or
+ * reverse-proxied page (no explicit port) recognise that it *is* the GUI.
+ */
+async function probeBridgeOnThisOrigin() {
+  if (state.bundledHost) return state.bundledHost;
+  if (!/^https?:$/.test(location.protocol)) return null;
+  if (HOSTED_SUFFIXES.test(location.hostname)) return null;
+  try {
+    const response = await fetch("./health", { cache: "no-store" });
+    if (!response.ok) return null;
+    const body = await response.json();
+    if (!body || body.ok !== true) return null;
+    state.bundledHost = location.host;
+    return state.bundledHost;
+  } catch {
+    return null;
+  }
+}
+
+/** Page served by the bridge itself (LAN, tunnel or proxy)? */
+function detectBundledBridge() {
+  return state.bundledHost || bundledCandidate();
 }
 
 async function connect(event) {
@@ -154,6 +183,11 @@ async function connect(event) {
     const welcome = await client.hello();
     el.stageBadge.hidden = false;
     el.stageBadge.textContent = `${welcome.hostname} · ${welcome.platform}`;
+
+    if (welcome.publicUrl) {
+      state.publicUrl = welcome.publicUrl;
+      toast(`Public link: ${welcome.publicUrl}`, "success", 7000);
+    }
 
     if (welcome.input && welcome.input.available === false) {
       toast("The bridge runs without input injection: the stream is view-only", "info", 6000);
@@ -516,7 +550,8 @@ function boot() {
   wireSessionControls();
   applySettingsToForm();
 
-  const bundled = detectBundledBridge();
+  const bundled = bundledCandidate();
+  if (bundled) state.bundledHost = bundled;
   if (bundled && !state.settings.host) {
     el.inputHost.value = bundled;
     el.hostHelp.textContent = "Prefilled: this page is being served by the bridge.";
@@ -525,6 +560,14 @@ function boot() {
   }
 
   updateDeviceLauncher();
+
+  // A tunnel or proxy has no port in the URL, so ask /health instead.
+  probeBridgeOnThisOrigin().then((host) => {
+    if (!host) return;
+    if (!el.inputHost.value || el.inputHost.value === state.settings.host) el.inputHost.value = host;
+    el.hostHelp.textContent = "Prefilled: this page is being served by the bridge.";
+    updateDeviceLauncher();
+  });
   handleHostParam();
   document.body.classList.toggle("touch-stage", Boolean(state.settings.touch));
 

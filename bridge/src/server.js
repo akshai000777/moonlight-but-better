@@ -12,8 +12,10 @@ const { resolveFfmpeg, probeEncoders } = require("./capture");
 const { ensureCertificate } = require("./cert");
 const { createLogger } = require("./log");
 const { getOrCreateToken, localAddresses } = require("./config");
+const { Tunnel } = require("./tunnel");
+const { PairingLimiter } = require("./ratelimit");
 
-const VERSION = "18.1.0";
+const VERSION = "18.2.0";
 const PROTOCOL = 1;
 const MAX_MESSAGE_BYTES = 512 * 1024;
 
@@ -97,9 +99,25 @@ async function createBridge(options = {}) {
   if (created) log.info(`Pairing code generated: ${token}`);
 
   const handler = serveStatic(webRoot);
+  const limiter = new PairingLimiter();
+  let tunnel = null;
+
   const requestHandler = (req, res) => {
     if (req.url === "/health") {
-      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ok: true, version: VERSION, protocol: PROTOCOL }));
+      const publicStatus = tunnel ? tunnel.status() : null;
+      res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(
+          JSON.stringify({
+            ok: true,
+            version: VERSION,
+            protocol: PROTOCOL,
+            online: Boolean(publicStatus),
+            publicUrl: publicStatus ? publicStatus.url : null,
+            tunnel: publicStatus ? publicStatus.provider : null,
+            stun: (config.stun || []).length,
+          }),
+        );
       return;
     }
     handler(req, res);
@@ -123,7 +141,10 @@ async function createBridge(options = {}) {
   const sessions = new Set();
 
   wss.on("connection", (socket, request) => {
-    const remote = request.socket.remoteAddress;
+    // Behind a tunnel every connection appears to come from localhost, so the
+    // forwarded address is what the pairing limiter must count.
+    const forwarded = String(request.headers["cf-connecting-ip"] || request.headers["x-forwarded-for"] || "").split(",")[0].trim();
+    const remote = forwarded || request.socket.remoteAddress;
     log.info(`client connected from ${remote}`);
     let session = null;
 
@@ -155,6 +176,7 @@ async function createBridge(options = {}) {
           platform: process.platform,
           requiresToken: true,
           input: { available: injector.name !== "none", backend: injector.name },
+          publicUrl: tunnel ? tunnel.status()?.url || null : null,
           source: config.source,
           defaults: {
             fps: config.fps,
@@ -173,10 +195,22 @@ async function createBridge(options = {}) {
           reply({ type: "error", message: "This connection already has a session" });
           return;
         }
+        const lockedMs = limiter.lockedFor(remote);
+        if (lockedMs > 0) {
+          fail("Too many wrong codes", `Try again in ${Math.ceil(lockedMs / 60000)} minute(s)`);
+          return;
+        }
         if (String(message.token || "") !== String(token)) {
+          const justLocked = limiter.fail(remote);
+          if (justLocked) {
+            log.warn(`Locked out ${remote} after too many wrong pairing codes`);
+            fail("Too many wrong codes", "Try again in 5 minutes");
+            return;
+          }
           fail("Wrong pairing code", "The code is printed in the bridge terminal and stored in ~/.moonlight-web/token");
           return;
         }
+        limiter.succeed(remote);
         session = new Session({ config, log, ffmpeg: ffmpeg.path, encoders, injector });
         sessions.add(session);
         try {
@@ -235,6 +269,27 @@ async function createBridge(options = {}) {
     socket.on("error", (error) => log.debug(`socket error: ${error.message}`));
   });
 
+  /**
+   * Publish the GUI through a tunnel so it can be opened from any network.
+   * Resolves with { url, provider } or null when no tunnel was requested, and
+   * never rejects: a failed tunnel must not stop the LAN server.
+   */
+  async function startTunnel() {
+    if (!config.tunnel) return null;
+    const port = server.address()?.port;
+    if (!port) return null;
+    tunnel = new Tunnel({ provider: config.tunnel, port, secure: scheme === "https", log });
+    try {
+      const { url, provider } = await tunnel.start();
+      log.info(`Hosted online: ${url} (${provider})`);
+      return { url, provider };
+    } catch (error) {
+      log.warn(`Could not host online: ${error.message}`);
+      tunnel = null;
+      return null;
+    }
+  }
+
   function listen() {
     return new Promise((resolve, reject) => {
       server.once("error", reject);
@@ -242,12 +297,15 @@ async function createBridge(options = {}) {
         const address = server.address();
         const urls = [`${scheme}://localhost:${address.port}`];
         for (const ip of localAddresses()) urls.push(`${scheme}://${ip}:${address.port}`);
-        resolve({ port: address.port, scheme, urls, token });
+        // Opened in the background so the banner appears immediately.
+        const tunnelReady = config.tunnel ? startTunnel() : Promise.resolve(null);
+        resolve({ port: address.port, scheme, urls, token, tunnelReady });
       });
     });
   }
 
   async function close() {
+    if (tunnel) tunnel.stop();
     for (const session of sessions) session.stop("server shutdown");
     sessions.clear();
     injector.close();
@@ -266,6 +324,9 @@ async function createBridge(options = {}) {
     protocol: PROTOCOL,
     ffmpeg: ffmpeg.path,
     injector,
+    startTunnel,
+    publicUrl: () => (tunnel ? tunnel.status()?.url || null : null),
+    stun: config.stun || [],
   };
 }
 

@@ -40,6 +40,18 @@ straight into the GUI:
    The bridge's own address works too: `https://192.168.1.20:8770/?host=192.168.1.20:8770`
    (it detects that it is already the GUI and stays put).
 
+## Sharing a public link
+
+If the bridge was started with `--online` it prints a public HTTPS URL (for
+example `https://quiet-river-1234.trycloudflare.com`). That URL serves this same
+page, recognises itself through `/health`, and prefills the address - so you only
+type the pairing code. Any `?host=` link from the hosted copy is an alternative
+way in.
+
+The page and signalling go through the tunnel; the video is a direct WebRTC
+connection, so it needs STUN (on by default) or a forwarded UDP port to work from
+outside the LAN.
+
 ## Fullscreen
 
 A real fullscreen button, on both screens:

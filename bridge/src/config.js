@@ -25,6 +25,11 @@ const DEFAULTS = {
   ffmpegPath: null,
   input: true,
   tokenTtlMinutes: 0,
+  // Public hosting: null = LAN only, "auto" or a provider name = open a tunnel.
+  tunnel: null,
+  // STUN is what lets a browser outside your LAN find this machine's video
+  // ports. Google's is free and needs no account.
+  stun: ["stun:stun.l.google.com:19302"],
 };
 
 const DATA_DIR = path.join(os.homedir(), ".moonlight-web");
@@ -77,6 +82,10 @@ function resolveConfig(overrides = {}, { configFile = CONFIG_FILE } = {}) {
   config.audio = Boolean(config.audio);
   config.https = Boolean(config.https);
   config.input = Boolean(config.input);
+  if (config.stun === "none" || config.stun === false) config.stun = [];
+  else if (typeof config.stun === "string") config.stun = [config.stun];
+  else if (!Array.isArray(config.stun)) config.stun = DEFAULTS.stun;
+  if (config.tunnel === "") config.tunnel = "auto";
   return config;
 }
 
