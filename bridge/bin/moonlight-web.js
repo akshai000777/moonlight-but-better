@@ -151,7 +151,7 @@ async function main() {
     hosting: config.tunnel ? "opening a public tunnel…" : undefined,
   });
 
-  if (tunnelReady) {
+  if (config.tunnel) {
     tunnelReady.then((info) => {
       if (!info) {
         process.stdout.write("  The public tunnel could not be opened; the LAN address above still works.\n\n");
