@@ -180,18 +180,35 @@ function inspectVersion(ffmpegPath, run) {
   return { version: match ? match[1] : "unknown", detail: "" };
 }
 
-/** What the binary *claims* to have. Only used to skip impossible probes - the
- *  real answer comes from probeEncoder. */
+/**
+ * Parse `ffmpeg -encoders` into a set of names.
+ *
+ * The capability column is not a fixed width: it was six characters for years
+ * (`" V....D libx264"`) and is wider in current builds. Matching a fixed width
+ * made every real row invisible while the legend lines (`" A..... = Audio"`)
+ * still parsed - which produced a set full of junk, made the check skip
+ * encoders that were present, and reported "not compiled in" for h264_nvenc on
+ * a build that had it. So: any leading capability token, then the name.
+ */
 function probeAvailableEncoders(ffmpegPath, run) {
   const result = safeRun(run, ffmpegPath, ["-hide_banner", "-encoders"], { timeout: 10000 });
   if (!result.ok) return new Set();
   const names = new Set();
-  for (const line of result.stdout.split("\n")) {
-    const match = /^\s*[VASTX.]{6}\s+(\S+)/.exec(line);
-    if (match) names.add(match[1]);
+  for (const line of result.stdout.split(/\r?\n/)) {
+    const parts = line.trim().split(/\s+/);
+    if (parts.length < 2) continue;
+    // "V....D" / "V....D." / "A....." - a capability token, never an encoder name.
+    if (!/^[VASDTXFBW.]{4,12}$/.test(parts[0])) continue;
+    if (!/[VAS]/.test(parts[0])) continue;
+    const name = parts[1];
+    if (name && name !== "=" && !/^\.+$/.test(name)) names.add(name);
   }
   return names;
 }
+
+/** A real ffmpeg lists dozens of encoders; fewer means the parse is untrustworthy
+ *  and must not be used to skip probes. */
+const MIN_TRUSTED_ENCODER_LIST = 10;
 
 /**
  * Encode a fraction of a second of a synthetic pattern with the given encoder
@@ -247,11 +264,12 @@ function detectFfmpeg(config = {}, { run = defaultRun, codec = "h264", candidate
       continue;
     }
     const compiled = probeAvailableEncoders(candidate.path, run);
+    const trustCompiled = compiled.size >= MIN_TRUSTED_ENCODER_LIST;
     const failures = [];
     let encoder = null;
 
     for (const name of wanted) {
-      if (compiled.size && !compiled.has(name)) {
+      if (trustCompiled && !compiled.has(name)) {
         failures.push({ encoder: name, detail: "not compiled in" });
         continue;
       }
@@ -516,7 +534,8 @@ function formatReport(report, { colour = false } = {}) {
     lines.push(`  ${pad("ffmpeg", 10)}${warn("not found - run with --fix, or install ffmpeg yourself")}`);
     for (const candidate of report.ffmpeg.candidates.slice(0, 5)) {
       const why = (candidate.failures && candidate.failures[0] && candidate.failures[0].detail) || "did not run";
-      lines.push(`  ${pad("", 10)}${pad(candidate.path, 34)}${why} (${candidate.source})`);
+      lines.push(`  ${pad("", 10)}${candidate.path} (${candidate.source})`);
+      lines.push(`  ${pad("", 12)}${why}`);
     }
   }
 
@@ -610,6 +629,7 @@ module.exports = {
   probeVersion,
   inspectVersion,
   probeAvailableEncoders,
+  MIN_TRUSTED_ENCODER_LIST,
   probeEncoder,
   detectFfmpeg,
   probeAudioDevice,
