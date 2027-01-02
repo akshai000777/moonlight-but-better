@@ -1,0 +1,279 @@
+Using sdkmanager: /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager
+SDK dir: /usr/local/lib/android/sdk
+20.0
+
+yes: standard output: Broken pipe
+yes: standard output: Broken pipe
+=== SDK dirs ===
+platforms: android-34 android-34-ext10 android-34-ext11 android-34-ext12 android-34-ext8 android-35 android-35-ext14 android-35-ext15 android-36 android-36-ext18 android-36-ext19 android-36.1 android-37.0 android-37.1 android-37.2 android-37.2-beta1 android-37.2-beta2 android-37.2-beta3 android-37.2-ext25 android-38.0-beta1 
+ndk:       27.3.13750724 29.0.14206865 30.0.16248370 
+build-tools: 34.0.0 35.0.0 35.0.1 36.0.0 36.1.0 37.0.0 
+=== platform package ids in the repository index ===
+platforms;android-10
+platforms;android-11
+platforms;android-12
+platforms;android-13
+platforms;android-14
+platforms;android-15
+platforms;android-16
+platforms;android-17
+platforms;android-18
+platforms;android-19
+platforms;android-20
+platforms;android-21
+platforms;android-22
+platforms;android-23
+platforms;android-24
+platforms;android-25
+platforms;android-26
+platforms;android-27
+platforms;android-28
+platforms;android-29
+platforms;android-30
+platforms;android-31
+platforms;android-32
+platforms;android-33
+platforms;android-34
+platforms;android-35
+platforms;android-36
+platforms;android-36.1
+platforms;android-37.0
+platforms;android-37.1
+platforms;android-37.2
+platforms;android-38.0
+platforms;android-7
+platforms;android-8
+platforms;android-9
+=== available platforms ===
+34
+35
+36
+36.1
+37.0
+37.1
+37.2
+38.0
+=== available ndk ===
+29.0.13599879
+29.0.13846066
+29.0.14033849
+29.0.14206865
+30.0.14904198
+30.0.15729638
+30.0.16138531
+30.0.16248370
+=== available build-tools ===
+35.0.1
+36.0.0
+36.1.0
+37.0.0
+38.0.0
+=== preinstalled packages ===
+build-tools;34.0.0
+build-tools;35.0.0
+build-tools;35.0.1
+build-tools;36.0.0
+build-tools;36.1.0
+build-tools;37.0.0
+cmake;3.31.5
+cmake;4.1.2
+ndk;27.3.13750724
+ndk;29.0.14206865
+ndk;30.0.16248370
+platform-tools
+platforms;android-34
+platforms;android-34-ext10
+platforms;android-34-ext11
+platforms;android-34-ext12
+platforms;android-34-ext8
+platforms;android-35
+platforms;android-35-ext14
+platforms;android-35-ext15
+platforms;android-36
+platforms;android-36-ext18
+platforms;android-36-ext19
+platforms;android-36.1
+platforms;android-37.0
+platforms;android-37.1
+platforms;android-37.2
+platforms;android-37.2-beta1
+platforms;android-37.2-beta2
+platforms;android-37.2-beta3
+platforms;android-37.2-ext25
+platforms;android-38.0-beta1
+platform-tools already installed
+platforms;android-37.0 already installed
+ndk;29.0.14206865 already installed
+=== installed after setup ===
+build-tools;34.0.0
+build-tools;35.0.0
+build-tools;35.0.1
+build-tools;36.0.0
+build-tools;36.1.0
+build-tools;37.0.0
+cmake;3.31.5
+cmake;4.1.2
+ndk;27.3.13750724
+ndk;29.0.14206865
+ndk;30.0.16248370
+platform-tools
+platforms;android-34
+platforms;android-34-ext10
+platforms;android-34-ext11
+platforms;android-34-ext12
+platforms;android-34-ext8
+platforms;android-35
+platforms;android-35-ext14
+platforms;android-35-ext15
+platforms;android-36
+platforms;android-36-ext18
+platforms;android-36-ext19
+platforms;android-36.1
+platforms;android-37.0
+platforms;android-37.1
+platforms;android-37.2
+platforms;android-37.2-beta1
+platforms;android-37.2-beta2
+platforms;android-37.2-beta3
+platforms;android-37.2-ext25
+platforms;android-38.0-beta1
+Selected platform=37 ndk=29.0.14206865
++ mkdir -p signing
++ '[' -f signing/release-keystore.b64 ']'
++ echo 'Restoring committed signing key'
+Restoring committed signing key
++ base64 -d signing/release-keystore.b64
+Downloading https://services.gradle.org/distributions/gradle-9.7.1-bin.zip
+..............10%..............20%...............30%..............40%...............50%..............60%...............70%..............80%..............90%...............100%
+
+Welcome to Gradle 9.7.1!
+
+Here are the highlights of this release:
+ - Isolated Projects graduates to incubating
+ - Broader Configuration Cache compatibility
+ - Resilient Sync helps you fix broken builds
+ - More source locations in problem reports
+
+For more details see https://docs.gradle.org/9.7.1/release-notes.html
+
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.7.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preNonRootReleaseBuild UP-TO-DATE
+> Task :app:configureNdkBuildRelease[arm64-v8a]-2
+> Task :app:buildNdkBuildRelease[arm64-v8a]-2
+> Task :app:configureNdkBuildRelease[armeabi-v7a]-2
+> Task :app:buildNdkBuildRelease[armeabi-v7a]-2
+> Task :app:configureNdkBuildRelease[x86]-2
+> Task :app:buildNdkBuildRelease[x86]-2
+> Task :app:configureNdkBuildRelease[x86_64]-2
+> Task :app:buildNdkBuildRelease[x86_64]-2
+> Task :app:mergeNonRootReleaseJniLibFolders
+> Task :app:mergeNonRootReleaseArtProfile
+> Task :app:mergeNonRootReleaseNativeLibs
+> Task :app:checkNonRootReleaseDuplicateClasses
+> Task :app:stripNonRootReleaseDebugSymbols
+> Task :app:generateNonRootReleaseBuildConfig
+> Task :app:generateNonRootReleaseResValues
+> Task :app:generateNonRootReleaseResources
+> Task :app:expandNonRootReleaseL8ArtProfileWildcards
+> Task :app:extractNonRootReleaseNativeDebugMetadata
+> Task :app:packageNonRootReleaseResources
+> Task :app:processNonRootReleaseNavigationResources
+> Task :app:javaPreCompileNonRootRelease
+> Task :app:checkNonRootReleaseAarMetadata
+> Task :app:mapNonRootReleaseSourceSetPaths
+> Task :app:parseNonRootReleaseLocalResources
+> Task :app:mergeNonRootReleaseNativeDebugMetadata
+> Task :app:compileNonRootReleaseNavigationResources
+> Task :app:generateNonRootReleaseRFile
+> Task :app:compileNonRootReleaseKotlin NO-SOURCE
+> Task :app:mergeNonRootReleaseResources
+
+> Task :app:compileNonRootReleaseJavaWithJavac
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+
+> Task :app:createNonRootReleaseCompatibleScreenManifests
+> Task :app:extractDeepLinksNonRootRelease
+> Task :app:processNonRootReleaseMainManifest
+> Task :app:processNonRootReleaseManifest
+> Task :app:extractProguardFiles
+> Task :app:processNonRootReleaseJavaRes NO-SOURCE
+> Task :app:processNonRootReleaseManifestForPackage
+> Task :app:mergeNonRootReleaseStartupProfile
+> Task :app:generateNonRootReleaseAssets UP-TO-DATE
+> Task :app:mergeNonRootReleaseAssets
+> Task :app:compressNonRootReleaseAssets
+> Task :app:extractNonRootReleaseVersionControlInfo
+> Task :app:processNonRootReleaseResources
+> Task :app:mergeNonRootReleaseJavaResource
+> Task :app:generateNonRootReleaseLintVitalReportModel
+> Task :app:mergeNonRootReleaseGeneratedProguardFiles
+> Task :app:expandNonRootReleaseArtProfileWildcards
+> Task :app:collectNonRootReleaseDependencies
+> Task :app:sdkNonRootReleaseDependencyData
+> Task :app:validateSigningNonRootRelease
+> Task :app:optimizeNonRootReleaseResources
+> Task :app:writeNonRootReleaseAppMetadata
+> Task :app:writeNonRootReleaseSigningConfigVersions
+> Task :app:lintVitalAnalyzeNonRootRelease
+> Task :app:lintVitalReportNonRootRelease
+> Task :app:lintVitalNonRootRelease
+> Task :app:minifyNonRootReleaseWithR8
+> Task :app:l8DexDesugarLibNonRootRelease
+> Task :app:compileNonRootReleaseArtProfile
+> Task :app:packageNonRootRelease
+> Task :app:createNonRootReleaseApkListingFileRedirect
+> Task :app:assembleNonRootRelease
+
+[Incubating] Problems report is available at: file:///home/runner/work/moonlight-but-better/moonlight-but-better/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.7.1/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 1m 50s
+58 actionable tasks: 58 executed
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.7.1/userguide/configuration_cache_enabling.html
+app/build/outputs/apk/nonRoot/release/app-nonRoot-release.apk
+=== dist/MoonlightButBetter-18.0-nonRoot-release.apk ===
+--- signature ---
+Verifies
+Verified using v1 scheme (JAR signing): true
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): false
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v3.2 scheme (APK Signature Scheme v3.2): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1
+V2 Signer: certificate DN: CN=Moonlight But Better, OU=Unofficial Build, O=moonlight-but-better
+V2 Signer: certificate SHA-256 digest: 6fd1d9218ff391bc35f4a0f9cf610ba9ae25a25d13c2d00a217b54859ddeedbc
+V2 Signer: certificate SHA-1 digest: 2dfd6e296f89d264003599a22c3d7bd527652c1b
+V2 Signer: certificate MD5 digest: 13099d5a2f86cb13debe0e6de3d2c8db
+V2 Signer: key algorithm: RSA
+V2 Signer: key size (bits): 2048
+V2 Signer: public key SHA-256 digest: 8b4ce68b6187f642bf866774585a23ff731ed6d21a17ef1a76003367b550f512
+V2 Signer: public key SHA-1 digest: be73d2971c091aa8a4fb7d0219e340077c17b472
+V2 Signer: public key MD5 digest: 1768925d89b4ae3cb072ad88e583027a
+WARNING: META-INF/com/android/build/gradle/app-metadata.properties not protected by signature. Unauthorized modifications to this JAR entry will not be detected. Delete or move the entry outside of META-INF/.
+WARNING: META-INF/version-control-info.textproto not protected by signature. Unauthorized modifications to this JAR entry will not be detected. Delete or move the entry outside of META-INF/.
+WARNING: META-INF/INDEX.LIST not protected by signature. Unauthorized modifications to this JAR entry will not be detected. Delete or move the entry outside of META-INF/.
+WARNING: META-INF/androidx.startup_startup-runtime.version not protected by signature. Unauthorized modifications to this JAR entry will not be detected. Delete or move the entry outside of META-INF/.
+WARNING: META-INF/androidx.tracing_tracing.version not protected by signature. Unauthorized modifications to this JAR entry will not be detected. Delete or move the entry outside of META-INF/.
+WARNING: META-INF/androidx/annotation/annotation/LICENSE.txt not protected by signature. Unauthorized modifications to this JAR entry will not be detected. Delete or move the entry outside of META-INF/.
+WARNING: META-INF/services/java.security.Provider not protected by signature. Unauthorized modifications to this JAR entry will not be detected. Delete or move the entry outside of META-INF/.
+--- manifest ---
+package: name='com.limelight.unofficial' versionCode='1800' versionName='18.0' platformBuildVersionName='17' platformBuildVersionCode='37' compileSdkVersion='37' compileSdkVersionCodename='17'
+targetSdkVersion:'36'
+application-label:'Moonlight'
+native-code: 'arm64-v8a' 'armeabi-v7a' 'x86' 'x86_64'
+--- native libraries ---
+lib/arm64-v8a/libmoonlight-core.so
+lib/armeabi-v7a/libmoonlight-core.so
+lib/x86/libmoonlight-core.so
+lib/x86_64/libmoonlight-core.so
+
