@@ -47,7 +47,7 @@ jobs:
         run: |
           set -e
           test -f bridge/bin/moonlight-web.js
-          node -e "const p=require('./bridge/package.json');require('node:fs').statSync(p.bin['moonlight-web']);console.log('bridge CLI:',p.bin['moonlight-web'])"
+          node -e "const fs=require('node:fs');const p=require('./bridge/package.json');const entry='bridge/'+p.bin['moonlight-web'];fs.statSync(entry);console.log('bridge CLI:',entry)"
           node --check bridge/bin/moonlight-web.js
       - name: Validate the manifest
         run: node -e "const m=JSON.parse(require('fs').readFileSync('web/manifest.webmanifest','utf8'));if(!m.icons||!m.icons.length)process.exit(1);console.log('manifest ok:',m.icons.length,'icons')"
